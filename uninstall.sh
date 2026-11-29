@@ -103,14 +103,26 @@ if [[ "$removed_any" == false ]]; then
     echo -e "${DIM}  No installed binaries or assets found.${NC}"
 fi
 
-# 3. Remove XDG autostart
-echo -e "${BLUE}[3/5] Removing XDG autostart entry...${NC}"
+# 3. Remove XDG autostart & systemd service
+echo -e "${BLUE}[3/5] Removing XDG autostart entry & systemd service...${NC}"
 AUTOSTART_FILE="$HOME/.config/autostart/mizzle.desktop"
 if [[ -f "$AUTOSTART_FILE" ]]; then
     rm -f "$AUTOSTART_FILE"
     echo -e "${GREEN}  [ok] Removed $AUTOSTART_FILE${NC}"
 else
     echo -e "${DIM}  XDG autostart entry was not present.${NC}"
+fi
+
+SERVICE_FILE="$HOME/.config/systemd/user/mizzle.service"
+if [[ -f "$SERVICE_FILE" ]]; then
+    if command -v systemctl &>/dev/null; then
+        systemctl --user disable --now mizzle.service 2>/dev/null || true
+    fi
+    rm -f "$SERVICE_FILE"
+    if command -v systemctl &>/dev/null; then
+        systemctl --user daemon-reload 2>/dev/null || true
+    fi
+    echo -e "${GREEN}  [ok] Removed $SERVICE_FILE${NC}"
 fi
 
 # 4. Clean compositor autostart configs
