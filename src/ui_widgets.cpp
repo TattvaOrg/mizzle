@@ -72,6 +72,18 @@ void drawText(cairo_t* cr,
     g_object_unref(layout);
 }
 
+float measureTextWidth(cairo_t* cr, const std::string& text, const char* fontDescStr) {
+    PangoLayout* layout = pango_cairo_create_layout(cr);
+    PangoFontDescription* desc = pango_font_description_from_string(fontDescStr);
+    pango_layout_set_font_description(layout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_text(layout, text.c_str(), -1);
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(layout, &tw, &th);
+    g_object_unref(layout);
+    return static_cast<float>(tw);
+}
+
 Rgba inkPrimary(bool darkInk) {
     return darkInk ? Rgba{0.08, 0.10, 0.14, 0.94} : Rgba{0.98, 0.99, 1.00, 0.96};
 }
@@ -682,7 +694,18 @@ std::vector<MenuEntry> getMenuEntries(int menuIdx) {
                 {"Cycle Backdrop Mode", "B", false},
                 {"Toggle Dock Auto-Hide", "", false},
             };
-        case 4: // Window
+        case 4: // Go
+            return {
+                {"All Files", "", false},
+                {"Recents", "", false},
+                {"Applications", "", false},
+                {"Desktop", "", false},
+                {"Documents", "", false},
+                {"Downloads", "", false},
+                {"AirDrop", "", false},
+                {"Computer", "", false},
+            };
+        case 5: // Window
             return {
                 {"Compositor Overview", "", false},
                 {"Focus Next Window", "", false},
@@ -908,15 +931,17 @@ UiRect LiquidGlassUi::menuBarRect(int viewW) const {
 }
 
 UiRect LiquidGlassUi::menuTitleRect(int menuIdx) const {
-    // 0: Apple/Mizzle logo, 1: ActiveApp, 2: File, 3: Edit, 4: View, 5: Window, 6: Help
+    // 0: Apple logo, 1: ActiveApp name, 2: File, 3: Edit, 4: View, 5: Go,
+    // 6: Window, 7: Help
     switch (menuIdx) {
-        case 0: return {8.0f, 0.0f, 28.0f, kMenuBarHeight};
-        case 1: return {38.0f, 0.0f, 92.0f, kMenuBarHeight};
-        case 2: return {134.0f, 0.0f, 38.0f, kMenuBarHeight};
-        case 3: return {174.0f, 0.0f, 40.0f, kMenuBarHeight};
-        case 4: return {216.0f, 0.0f, 44.0f, kMenuBarHeight};
-        case 5: return {262.0f, 0.0f, 58.0f, kMenuBarHeight};
-        case 6: return {322.0f, 0.0f, 42.0f, kMenuBarHeight};
+        case 0: return {8.0f, 0.0f, 28.0f, kMenuBarHeight};        // Apple logo (fixed)
+        case 1: return {leftItemX_[0], 0.0f, leftItemW_[0], kMenuBarHeight};   // App name
+        case 2: return {leftItemX_[1], 0.0f, leftItemW_[1], kMenuBarHeight};   // File
+        case 3: return {leftItemX_[2], 0.0f, leftItemW_[2], kMenuBarHeight};   // Edit
+        case 4: return {leftItemX_[3], 0.0f, leftItemW_[3], kMenuBarHeight};   // View
+        case 5: return {leftItemX_[4], 0.0f, leftItemW_[4], kMenuBarHeight};   // Go
+        case 6: return {leftItemX_[5], 0.0f, leftItemW_[5], kMenuBarHeight};   // Window
+        case 7: return {leftItemX_[6], 0.0f, leftItemW_[6], kMenuBarHeight};   // Help
         default: return {};
     }
 }
@@ -1385,10 +1410,10 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
         int vw = (role == SurfaceRole::MenuBar) ? surfaces_[static_cast<int>(SurfaceRole::MenuBar)].viewW : width_;
         UiRect mb = menuBarRect(vw);
         if (mb.contains(x, y)) {
-            // Left menu items
-            for (int m = 0; m < 7; ++m) {
+            // Left menu items (0: Apple logo, 1: App name, 2..8: File..Help)
+            for (int m = 0; m < 9; ++m) {
                 if (menuTitleRect(m).contains(x, y)) {
-                    int mapped = (m == 0) ? 0 : (m == 1 ? 0 : m - 1);
+                    int mapped = (m <= 1) ? 0 : (m - 1);
                     activeMenu_ = (activeMenu_ == mapped) ? -1 : mapped;
                     markDirty(SurfaceRole::MenuBar);
                     markDirty(SurfaceRole::Popups);
@@ -1396,37 +1421,45 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
                 }
             }
 
-            float rx = mb.w - 14.0f;
-            if (UiRect{rx - 122.0f, 0.0f, 122.0f, mb.h}.contains(x, y)) {
+            // Time and date area (far right) toggles widgets
+            if (UiRect{rightTimeX_, 0.0f, std::max(1.0f, mb.w - 8.0f - rightTimeX_), mb.h}.contains(x, y)) {
                 showWidgets_ = !showWidgets_;
                 pendingActions_.configChanged = true;
                 markDirty(SurfaceRole::Widgets);
                 markDirty(SurfaceRole::MenuBar);
                 return;
             }
-            if (UiRect{rx - 150.0f, 0.0f, 26.0f, mb.h}.contains(x, y)) {
+            auto iconHit = [&](float cx, float halfW) {
+                return UiRect{cx - halfW, 0.0f, halfW * 2.0f, mb.h}.contains(x, y);
+            };
+            // Control center icon -> Control Center
+            if (iconHit(rightIconCX_[3], 14.0f)) {
                 showControlCenter_ = !showControlCenter_;
                 activeMenu_ = -1;
                 markDirty(SurfaceRole::Popups);
                 return;
             }
-            if (UiRect{rx - 176.0f, 0.0f, 24.0f, mb.h}.contains(x, y)) {
+            // Search icon -> Spotlight
+            if (iconHit(rightIconCX_[2], 14.0f)) {
                 showSpotlight_ = !showSpotlight_;
                 spotlightFocused_ = showSpotlight_;
                 activeMenu_ = -1;
                 markDirty(SurfaceRole::Popups);
                 return;
             }
-            if (UiRect{rx - 204.0f, 0.0f, 24.0f, mb.h}.contains(x, y)) {
+            // Wifi -> toggle wifi
+            if (iconHit(rightIconCX_[1], 14.0f)) {
                 wifiOn_ = !wifiOn_;
                 toggleSystemWifi(wifiOn_);
                 markDirty(SurfaceRole::MenuBar);
                 markDirty(SurfaceRole::Popups);
                 return;
             }
-            float pillLeft = telemetry_.hasBattery ? (rx - 332.0f) : (rx - 282.0f);
-            if (UiRect{pillLeft, 4.0f, 68.0f, 20.0f}.contains(x, y)) {
-                pendingActions_.requestToggleBackdropMode = true;
+            // Bluetooth -> toggle bluetooth
+            if (iconHit(rightIconCX_[0], 14.0f)) {
+                btOn_ = !btOn_;
+                toggleSystemBluetooth(btOn_);
+                markDirty(SurfaceRole::Popups);
                 return;
             }
             activeMenu_ = -1;
@@ -1472,10 +1505,17 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
                         else if (itemIdx == 2) pendingActions_.requestToggleBackdropMode = true;
                         else if (itemIdx == 3) { dockAutoHide_ = !dockAutoHide_; pendingActions_.configChanged = true; markDirty(SurfaceRole::Dock); }
                     } else if (menu == 4) {
+                        if (itemIdx == 0) pendingActions_.requestRecapture = true;
+                        else if (itemIdx == 1) dockStyle_ = static_cast<DockIconStyle>((static_cast<int>(dockStyle_) + 1) % 4);
+                    } else if (menu == 5) {
+                        if (itemIdx == 0) showFinder_ = true;
+                        else if (itemIdx == 1) showSpotlight_ = true;
+                        else if (itemIdx == 2) toggleWidgetEditMode();
+                    } else if (menu == 6) {
                         if (itemIdx == 0) spawnDetached("niri msg action toggle-overview >/dev/null 2>&1");
                         else if (itemIdx == 1) spawnDetached("niri msg action focus-window-or-column-right >/dev/null 2>&1");
                         else if (itemIdx == 2) showTuner_ = true;
-                    } else if (menu == 5) {
+                    } else if (menu == 7) {
                         if (itemIdx == 0) showAlert_ = true;
                         else if (itemIdx == 1) showTuner_ = true;
                     }
@@ -2089,7 +2129,10 @@ std::vector<UiRect> LiquidGlassUi::collectInputRects(SurfaceRole role, bool& wan
             rects.push_back({0.0f, static_cast<float>(s.viewH) - 8.0f, static_cast<float>(s.viewW), 8.0f});
         } else {
             UiRect dk = dockRectFor(s.viewW, s.viewH);
-            rects.push_back({dk.x - 10.0f, dk.y - 24.0f, dk.w + 20.0f, dk.h + 34.0f});
+            // Keep the dock input region tightly bound to the dock itself so it
+            // does not capture input over the desktop area around the dock,
+            // which would block clicking / opening windows underneath.
+            rects.push_back({dk.x - 4.0f, dk.y - 4.0f, dk.w + 8.0f, dk.h + 8.0f});
         }
     } else if (role == SurfaceRole::Widgets) {
         if (showWidgets_) {
@@ -2099,10 +2142,14 @@ std::vector<UiRect> LiquidGlassUi::collectInputRects(SurfaceRole role, bool& wan
             }
         }
     } else if (role == SurfaceRole::Popups) {
-        if (activeMenu_ >= 0 || showControlCenter_ || showSpotlight_) {
+        if (activeMenu_ >= 0 || showSpotlight_) {
             wantFullScreenCapture = true;
             return rects;
         }
+        // Control Center must only claim input over its own bounds. Full-screen
+        // capture here made the whole Popups surface swallow every click, so no
+        // other window could be opened or interacted with while it was open.
+        if (showControlCenter_) rects.push_back(ccBoundsRect());
         if (showFinder_) rects.push_back(finderRect());
         if (showTuner_) rects.push_back(tunerRect());
         if (showAlert_) rects.push_back(alertRect());
@@ -2202,45 +2249,70 @@ void LiquidGlassUi::drawMenuBar(cairo_t* cr, int viewW) const {
         cairo_fill(cr);
     }
 
-    drawAppleDropGlyph(cr, 22.0f, mb.h * 0.5f, 15.0f, ink);
-
+    // Left: Apple logo + active app name (same font/size as menu items).
+    // Layout is computed dynamically so File sits right after the app name with
+    // a 15px uniform gap between menu items (like Edit → View), and long app
+    // names are ellipsized.
+    const float leftGap = 16.0f;
+    drawAppleDropGlyph(cr, 22.0f, mb.h * 0.5f, 14.0f, ink);
     std::string appName = telemetry_.focusedAppName.empty() ? "Finder" : telemetry_.focusedAppName;
-    drawText(cr, appName, 42.0f, 0.0f, 88.0f, "Sans Bold 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT, true, mb.h, shadow);
+    float appNameW = std::clamp(measureTextWidth(cr, appName, "Sans 9"), 25.0f, 110.0f);
+    float appNameX = 40.0f;
+    leftItemX_[0] = appNameX;
+    leftItemW_[0] = appNameW;
+    drawText(cr, appName, appNameX, 0.0f, appNameW, "Sans 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT, true, mb.h, shadow);
 
-    const char* menuNames[5] = {"File", "Edit", "View", "Window", "Help"};
-    for (int i = 0; i < 5; ++i) {
-        UiRect mr = menuTitleRect(i + 2);
-        drawText(cr, menuNames[i], mr.x + 4.0f, 0.0f, mr.w - 4.0f, "Sans 9", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_LEFT, true, mb.h, shadow);
+    // Menu items: File, Edit, View, Go, Window, Help — uniform edge gap.
+    const char* menuNames[6] = {"File", "Edit", "View", "Go", "Window", "Help"};
+    float itemX = appNameX + appNameW + leftGap;
+    for (int i = 0; i < 6; ++i) {
+        float itemW = measureTextWidth(cr, menuNames[i], "Sans 9");
+        leftItemX_[i + 1] = itemX;
+        leftItemW_[i + 1] = itemW;
+        drawText(cr, menuNames[i], itemX, 0.0f, itemW, "Sans 9", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_LEFT, true, mb.h, shadow);
+        itemX += itemW + leftGap;
     }
 
-    // Right status cluster
-    float rx = mb.w - 14.0f;
+    // Right (left→right): [bluetooth] [wifi] [search] [control center] [time and date]
+    // 12px uniform gap between icons/time.
+    const float rightGap = 18.0f;
+    float rx = mb.w - 8.0f;
+    float cy = mb.h * 0.5f;
     std::time_t now = std::time(nullptr);
     std::tm tmNow{};
     localtime_r(&now, &tmNow);
-    char clockBuf[36];
-    std::strftime(clockBuf, sizeof(clockBuf), "%a %b %-d  %H:%M", &tmNow);
+    char clockBuf[40];
+    std::strftime(clockBuf, sizeof(clockBuf), "%a %d %b  %I:%M %p", &tmNow);
 
-    drawText(cr, clockBuf, rx - 120.0f, 0.0f, 120.0f, "Sans 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_RIGHT, true, mb.h, shadow);
-    drawControlCenterGlyph(cr, rx - 137.0f, mb.h * 0.5f, 13.5f, ink);
-    drawSearchGlyph(cr, rx - 163.0f, mb.h * 0.5f, 13.0f, ink);
-    drawWifiGlyph(cr, rx - 191.0f, mb.h * 0.5f, 13.0f, wifiOn_ ? ink : sub);
+    // Time and date at far right (slightly larger)
+    float timeW = measureTextWidth(cr, clockBuf, "Sans 10");
+    rightTimeW_ = timeW;
+    rightTimeX_ = rx - timeW;
+    drawText(cr, clockBuf, rightTimeX_, 0.0f, timeW, "Sans 10", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT, true, mb.h, shadow);
 
-    if (telemetry_.hasBattery) {
-        char batBuf[16];
-        std::snprintf(batBuf, sizeof(batBuf), "%d%%", telemetry_.batteryPercent);
-        drawText(cr, batBuf, rx - 252.0f, 0.0f, 34.0f, "Sans 8", ink.r, ink.g, ink.b, 0.90, PANGO_ALIGN_RIGHT, true, mb.h, shadow);
-        drawBatteryGlyph(cr, rx - 216.0f - 10.0f, mb.h * 0.5f, static_cast<float>(telemetry_.batteryPercent), telemetry_.batteryCharging, ink);
-    }
+    // Control center icon (rightmost icon, light gap from time)
+    float ccW = 13.0f;
+    float ccCX = rightTimeX_ - ccW * 0.5f - rightGap;
+    rightIconCX_[3] = ccCX;
+    drawControlCenterGlyph(cr, ccCX, cy, 13.0f, ink);
 
-    float pillLeft = telemetry_.hasBattery ? (rx - 332.0f) : (rx - 282.0f);
-    const char* modeStr = (backdropMode_ == 0)
-        ? (envMode_ ? "Desktop" : (hasDesktopCapture_ ? "Live BG" : "Desktop"))
-        : (backdropMode_ == 2 ? "Optics" : "Tahoe");
-    pathRoundedRect(cr, pillLeft, 4.0f, 68.0f, 20.0f, 10.0f);
-    cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, 0.14);
-    cairo_fill(cr);
-    drawText(cr, modeStr, pillLeft, 4.0f, 68.0f, "Sans Bold 7.5", ink.r, ink.g, ink.b, 0.94, PANGO_ALIGN_CENTER, true, 20.0f, shadow);
+    // Search icon (light gap)
+    float sW = 13.0f;
+    float sCX = ccCX - sW * 0.5f - rightGap;
+    rightIconCX_[2] = sCX;
+    drawSearchGlyph(cr, sCX, cy, 13.0f, ink);
+
+    // Wifi icon (light gap)
+    float wW = 13.0f;
+    float wCX = sCX - wW * 0.5f - rightGap;
+    rightIconCX_[1] = wCX;
+    drawWifiGlyph(cr, wCX, cy, 13.0f, wifiOn_ ? ink : sub);
+
+    // Bluetooth icon (leftmost of the cluster, light gap)
+    float btW = 14.0f;
+    float btCX = wCX - btW * 0.5f - rightGap;
+    rightIconCX_[0] = btCX;
+    drawBluetoothGlyph(cr, btCX, cy, 14.0f, ink);
 }
 
 void LiquidGlassUi::drawMenuDropdown(cairo_t* cr) const {

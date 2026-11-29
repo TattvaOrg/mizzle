@@ -63,6 +63,7 @@ struct AppState {
 
     std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point lastBackdropRefresh = std::chrono::steady_clock::now();
 };
 
 std::string resolveIpcSocketPath() {
@@ -311,6 +312,17 @@ gboolean onTickTimeout(gpointer userData) {
     dt = std::min(dt, 0.05f);
 
     state->ui.setTelemetry(state->monitor.snapshot());
+
+    // Keep the live desktop backdrop current so the transparent glass widgets
+    // and panels render the present desktop instead of a stale previous-workspace
+    // render (e.g. an old terminal window). Re-capture periodically in live mode.
+    if (state->mode == RunMode::DesktopEnv && state->backdropMode == 0) {
+        auto nowRefresh = std::chrono::steady_clock::now();
+        if (std::chrono::duration<float>(nowRefresh - state->lastBackdropRefresh).count() > 10.0f) {
+            state->lastBackdropRefresh = nowRefresh;
+            refreshDesktopBackdrop(state);
+        }
+    }
 
     float timeSec = std::chrono::duration<float>(now - state->startTime).count();
     bool uiChanged = state->ui.tick(dt, timeSec);
