@@ -124,8 +124,8 @@ public:
     AppTracker& appTracker() { return tracker_; }
 
     static constexpr float kMenuBarHeight = 28.0f;
-    static constexpr int kDockWindowWidth = 900;
-    static constexpr int kDockWindowHeight = 124;
+    static constexpr int kDockWindowWidth = 660;
+    static constexpr int kDockWindowHeight = 76;
 
 private:
     enum class DragTarget {
@@ -200,6 +200,7 @@ private:
     // macOS Tahoe Menu Bar dropdowns & dialogs
     bool showAppleMenu_ = false;
     int hoveredAppleMenuItem_ = -1;
+    int hoveredMenuIdx_ = -1;
     bool showAboutThisMac_ = false;
     float aboutDx_ = 0.0f, aboutDy_ = 0.0f;
     int activeMenu_ = -1;
@@ -279,6 +280,11 @@ private:
     UiRect menuBarRect(int viewW) const;
     UiRect menuTitleRect(int menuIdx) const;
     UiRect menuDropdownRect() const;
+    UiRect statusClockRect(int viewW) const;
+    UiRect statusControlCenterRect(int viewW) const;
+    UiRect statusSpotlightRect(int viewW) const;
+    UiRect statusWifiRect(int viewW) const;
+    UiRect statusBatteryRect(int viewW) const;
     UiRect appleMenuRect() const;
     UiRect aboutDialogRect() const;
     UiRect dockMenuRect(int viewW, int viewH) const;

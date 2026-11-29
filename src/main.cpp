@@ -93,8 +93,9 @@ void refreshDesktopBackdrop(AppState* state) {
 }
 
 void updateSurfaceInputRegion(SurfaceWindow* sw) {
-    if (!sw || !sw->window || sw->app->mode != RunMode::DesktopEnv) return;
+    if (!sw || !sw->window || !GTK_IS_WIDGET(sw->window) || sw->app->mode != RunMode::DesktopEnv) return;
     if (sw->role == lg::SurfaceRole::MenuBar) return;
+    if (!gtk_widget_get_realized(GTK_WIDGET(sw->window))) return;
 
     GdkSurface* gdkSurf = gtk_native_get_surface(GTK_NATIVE(sw->window));
     if (!gdkSurf) return;
@@ -125,31 +126,35 @@ void syncEnvWindowVisibilityAndZones(AppState* state) {
     if (state->mode != RunMode::DesktopEnv) return;
 
     auto& widWin = state->surfaces[static_cast<int>(lg::SurfaceRole::Widgets)];
-    if (widWin.window) {
+    if (widWin.window && GTK_IS_WIDGET(widWin.window)) {
         bool shouldShow = state->ui.showWidgets();
         if (gtk_widget_get_visible(GTK_WIDGET(widWin.window)) != (shouldShow ? TRUE : FALSE)) {
             gtk_widget_set_visible(GTK_WIDGET(widWin.window), shouldShow ? TRUE : FALSE);
         }
-        if (shouldShow) updateSurfaceInputRegion(&widWin);
+        if (shouldShow && gtk_widget_get_realized(GTK_WIDGET(widWin.window))) {
+            updateSurfaceInputRegion(&widWin);
+        }
     }
 
     auto& dockWin = state->surfaces[static_cast<int>(lg::SurfaceRole::Dock)];
-    if (dockWin.window) {
+    if (dockWin.window && GTK_IS_WIDGET(dockWin.window)) {
         bool autoHide = state->ui.dockAutoHide();
         if (autoHide != state->lastDockAutoHide) {
             state->lastDockAutoHide = autoHide;
-            gtk_layer_set_exclusive_zone(dockWin.window, autoHide ? 0 : 62);
+            gtk_layer_set_exclusive_zone(dockWin.window, autoHide ? 0 : 54);
         }
-        updateSurfaceInputRegion(&dockWin);
+        if (gtk_widget_get_realized(GTK_WIDGET(dockWin.window))) {
+            updateSurfaceInputRegion(&dockWin);
+        }
     }
 
     auto& popWin = state->surfaces[static_cast<int>(lg::SurfaceRole::Popups)];
-    if (popWin.window) {
+    if (popWin.window && GTK_IS_WIDGET(popWin.window)) {
         bool showPop = state->ui.hasAnyPopupVisible();
         bool wasVisible = gtk_widget_get_visible(GTK_WIDGET(popWin.window)) != FALSE;
         if (showPop != wasVisible) {
             gtk_widget_set_visible(GTK_WIDGET(popWin.window), showPop ? TRUE : FALSE);
-            if (showPop && popWin.glArea) {
+            if (showPop && popWin.glArea && GTK_IS_WIDGET(popWin.glArea)) {
                 gtk_widget_grab_focus(GTK_WIDGET(popWin.glArea));
             }
         }
@@ -160,7 +165,9 @@ void syncEnvWindowVisibilityAndZones(AppState* state) {
                 gtk_layer_set_keyboard_mode(popWin.window,
                     excl ? GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE : GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
             }
-            updateSurfaceInputRegion(&popWin);
+            if (gtk_widget_get_realized(GTK_WIDGET(popWin.window))) {
+                updateSurfaceInputRegion(&popWin);
+            }
         }
     }
 }
@@ -263,7 +270,9 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    // In DesktopEnv mode, layer-shell surfaces are transparent and composited live by Wayland.
+    // We never bake a static grim snapshot into live desktop widgets to avoid frozen workspace/terminal artifacts.
+    bool useLive = (!isEnv && state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
     int bgStyle = (state->backdropMode == 2) ? 1 : 0;
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
@@ -291,7 +300,7 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
 
 void queueAllVisibleSurfaces(AppState* state) {
     for (auto& sw : state->surfaces) {
-        if (sw.window && sw.glArea && gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
+        if (sw.window && GTK_IS_WIDGET(sw.window) && sw.glArea && GTK_IS_WIDGET(sw.glArea) && gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
             gtk_gl_area_queue_render(sw.glArea);
         }
     }
@@ -405,6 +414,20 @@ void setupGlWindowCommon(GtkApplication* app, SurfaceWindow* sw, const char* tit
     gtk_window_set_title(sw->window, title);
     gtk_widget_add_css_class(win, "glass-root");
 
+    // Prevent close-request from auto-destroying persistent desktop shell surfaces
+    g_signal_connect(win, "close-request", G_CALLBACK(+[](GtkWindow*, gpointer) -> gboolean {
+        return TRUE;
+    }), nullptr);
+
+    g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer userData) {
+        auto* s = static_cast<SurfaceWindow*>(userData);
+        if (s) {
+            s->window = nullptr;
+            s->glArea = nullptr;
+            s->glReady = false;
+        }
+    }), sw);
+
     GtkWidget* glWidget = gtk_gl_area_new();
     sw->glArea = GTK_GL_AREA(glWidget);
     gtk_gl_area_set_auto_render(sw->glArea, FALSE);
@@ -505,9 +528,14 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces
+    // Only capture static desktop in preview window/overlay demo mode.
+    // In live DesktopEnv mode, layer-shell surfaces are transparent and native to avoid frozen terminal text glitches.
     if (state->backdropMode == 0) {
-        refreshDesktopBackdrop(state);
+        if (state->mode != RunMode::DesktopEnv) {
+            refreshDesktopBackdrop(state);
+        } else {
+            state->ui.setBackdropModeLabel(state->backdropMode, false);
+        }
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);
     }
@@ -557,7 +585,7 @@ void onActivate(GtkApplication* app, gpointer userData) {
         gtk_layer_set_layer(dock.window, GTK_LAYER_SHELL_LAYER_TOP);
         gtk_layer_set_anchor(dock.window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
         state->lastDockAutoHide = state->ui.dockAutoHide();
-        gtk_layer_set_exclusive_zone(dock.window, state->lastDockAutoHide ? 0 : 62);
+        gtk_layer_set_exclusive_zone(dock.window, state->lastDockAutoHide ? 0 : 54);
         gtk_layer_set_keyboard_mode(dock.window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
         gtk_window_set_default_size(dock.window, lg::LiquidGlassUi::kDockWindowWidth, lg::LiquidGlassUi::kDockWindowHeight);
         gtk_window_present(dock.window);
