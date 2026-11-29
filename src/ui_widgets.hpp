@@ -123,7 +123,7 @@ public:
 
     AppTracker& appTracker() { return tracker_; }
 
-    static constexpr float kMenuBarHeight = 28.0f;
+    static constexpr float kMenuBarHeight = 30.0f;
     static constexpr int kDockWindowWidth = 660;
     static constexpr int kDockWindowHeight = 76;
 

@@ -1470,6 +1470,15 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
     clickSurface_ = role;
     lastClickScale_ = surfaces_[static_cast<int>(role)].scale;
 
+    // Control Center no longer captures input fullscreen, so dismiss it when the user
+    // interacts with the dock or desktop widgets (the menu bar handlers below already
+    // close it when another menu-bar item is clicked).
+    if (showControlCenter_ && (role == SurfaceRole::Dock || role == SurfaceRole::Widgets)) {
+        showControlCenter_ = false;
+        markDirty(SurfaceRole::Popups);
+        markDirty(SurfaceRole::MenuBar);
+    }
+
     // 1. Dock surface clicks
     if (role == SurfaceRole::Dock || role == SurfaceRole::All) {
         int dw = (role == SurfaceRole::Dock) ? kDockWindowWidth : width_;
@@ -2267,9 +2276,18 @@ std::vector<UiRect> LiquidGlassUi::collectInputRects(SurfaceRole role, bool& wan
             }
         }
     } else if (role == SurfaceRole::Popups) {
-        if (activeMenu_ >= 0 || showControlCenter_ || showSpotlight_) {
+        // Spotlight and open menus intentionally overlay the whole screen and capture input
+        // globally so a click anywhere dismisses them. Control Center is a small anchored
+        // panel: keep its own input region so the rest of the UI stays visible and usable
+        // while it is open (otherwise the transparent fullscreen Popups surface swallows
+        // every click before it reaches the menu bar, dock or widgets).
+        if (activeMenu_ >= 0 || showSpotlight_) {
             wantFullScreenCapture = true;
             return rects;
+        }
+        if (showControlCenter_) {
+            UiRect cc = ccBoundsRect();
+            rects.push_back({cc.x - 6.0f, cc.y - 6.0f, cc.w + 12.0f, cc.h + 12.0f});
         }
         if (showFinder_) rects.push_back(finderRect());
         if (showTuner_) rects.push_back(tunerRect());
@@ -2350,6 +2368,22 @@ void LiquidGlassUi::redrawSurface(SurfaceRole role) {
 
 void LiquidGlassUi::drawMenuBar(cairo_t* cr, int viewW) const {
     UiRect mb = menuBarRect(viewW);
+    // Subtle macOS-style translucent tint layered over the frosted glass strip.
+    cairo_save(cr);
+    cairo_pattern_t* bg = cairo_pattern_create_linear(0.0, 0.0, 0.0, mb.h);
+    if (darkAppearance_) {
+        cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.18, 0.20, 0.24, 0.26);
+        cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.10, 0.11, 0.14, 0.32);
+    } else {
+        cairo_pattern_add_color_stop_rgba(bg, 0.0, 0.98, 0.98, 0.99, 0.24);
+        cairo_pattern_add_color_stop_rgba(bg, 1.0, 0.89, 0.90, 0.94, 0.30);
+    }
+    cairo_set_source(cr, bg);
+    cairo_rectangle(cr, 0.0, 0.0, mb.w, mb.h);
+    cairo_fill(cr);
+    cairo_pattern_destroy(bg);
+    cairo_restore(cr);
+
     // Authentic macOS dynamic text ink
     Rgba ink = darkAppearance_ ? Rgba{0.96, 0.97, 0.99, 0.96} : Rgba{0.10, 0.12, 0.16, 0.96};
     Rgba sub = darkAppearance_ ? Rgba{0.82, 0.86, 0.94, 0.82} : Rgba{0.24, 0.28, 0.36, 0.82};
