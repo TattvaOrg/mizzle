@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Mizzle CLI - Control macOS Tahoe Liquid Glass Desktop Overlay
+# Usage:
+#   mizzle start [options]
+#   mizzle stop
+#   mizzle restart [options]
+#   mizzle status
+#   mizzle logs [-f]
+
+VERSION="1.0.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Runtime cache directory and files
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mizzle"
+PID_FILE="${CACHE_DIR}/mizzle.pid"
+LOG_FILE="${CACHE_DIR}/mizzle.log"
+
+# Ensure Wayland / XDG environment
+ensure_env() {
+    if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+        local uid
+        uid="$(id -u 2>/dev/null || echo 1000)"
+        if [[ -d "/run/user/${uid}" ]]; then
+            export XDG_RUNTIME_DIR="/run/user/${uid}"
+        fi
+    fi
+    if [[ -z "${WAYLAND_DISPLAY:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
+        for sock in "${XDG_RUNTIME_DIR}"/wayland-*; do
+            if [[ -S "${sock}" ]]; then
+                export WAYLAND_DISPLAY="$(basename "${sock}")"
+                break
+            fi
+        done
+    fi
+}
+
+# Search for the liquid-glass-ui binary
+find_binary() {
+    # 1. Same directory as this script
+    if [[ -x "${SCRIPT_DIR}/liquid-glass-ui" ]]; then
+        echo "${SCRIPT_DIR}/liquid-glass-ui"
+        return 0
+    fi
+    # 2. In project build directory
+    if [[ -x "${SCRIPT_DIR}/../build/liquid-glass-ui" ]]; then
+        echo "${SCRIPT_DIR}/../build/liquid-glass-ui"
+        return 0
+    fi
+    if [[ -x "${SCRIPT_DIR}/build/liquid-glass-ui" ]]; then
+        echo "${SCRIPT_DIR}/build/liquid-glass-ui"
+        return 0
+    fi
+    # 3. User local bin
+    if [[ -x "${HOME}/.local/bin/liquid-glass-ui" ]]; then
+        echo "${HOME}/.local/bin/liquid-glass-ui"
+        return 0
+    fi
+    # 4. System /usr/local/bin or /usr/bin
+    if [[ -x "/usr/local/bin/liquid-glass-ui" ]]; then
+        echo "/usr/local/bin/liquid-glass-ui"
+        return 0
+    fi
+    if [[ -x "/usr/bin/liquid-glass-ui" ]]; then
+        echo "/usr/bin/liquid-glass-ui"
+        return 0
+    fi
+    # 5. Which lookup
+    if command -v liquid-glass-ui >/dev/null 2>&1; then
+        command -v liquid-glass-ui
+        return 0
+    fi
+    return 1
+}
+
+# Search for shaders directory
+find_shaders() {
+    if [[ -n "${MIZZLE_SHADERS_DIR:-}" && -d "${MIZZLE_SHADERS_DIR}" ]]; then
+        echo "${MIZZLE_SHADERS_DIR}"
+        return 0
+    fi
+    if [[ -d "${HOME}/.local/share/mizzle/shaders" ]]; then
+        echo "${HOME}/.local/share/mizzle/shaders"
+        return 0
+    fi
+    if [[ -d "/usr/local/share/mizzle/shaders" ]]; then
+        echo "/usr/local/share/mizzle/shaders"
+        return 0
+    fi
+    if [[ -d "/usr/share/mizzle/shaders" ]]; then
+        echo "/usr/share/mizzle/shaders"
+        return 0
+    fi
+    if [[ -d "${SCRIPT_DIR}/../shaders" ]]; then
+        echo "${SCRIPT_DIR}/../shaders"
+        return 0
+    fi
+    if [[ -d "${SCRIPT_DIR}/shaders" ]]; then
+        echo "${SCRIPT_DIR}/shaders"
+        return 0
+    fi
+    return 1
+}
+
+# Check if process is running
+is_running() {
+    if [[ -f "${PID_FILE}" ]]; then
+        local pid
+        pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
+        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    # Check by process name as well
+    if pgrep -x liquid-glass-ui >/dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+get_pid() {
+    if [[ -f "${PID_FILE}" ]]; then
+        local pid
+        pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
+        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+            echo "${pid}"
+            return 0
+        fi
+    fi
+    local pids
+    pids="$(pgrep -x liquid-glass-ui 2>/dev/null | tr '\n' ' ' || true)"
+    if [[ -n "${pids}" ]]; then
+        echo "${pids}"
+        return 0
+    fi
+    return 1
+}
+
+cmd_start() {
+    mkdir -p "${CACHE_DIR}"
+
+    if is_running; then
+        local pid
+        pid="$(get_pid || echo "unknown")"
+        echo "● Mizzle is already running (PID: ${pid})."
+        echo "  Use 'mizzle restart' to reload, or 'mizzle stop' to terminate."
+        return 0
+    fi
+
+    local bin
+    if ! bin="$(find_binary)"; then
+        echo "Error: liquid-glass-ui executable not found." >&2
+        echo "Please run './install.sh' first or compile with cmake/ninja." >&2
+        return 1
+    fi
+
+    local shaders_dir
+    if shaders_dir="$(find_shaders)"; then
+        export MIZZLE_SHADERS_DIR="${shaders_dir}"
+    fi
+
+    ensure_env
+
+    echo "Starting Mizzle macOS Tahoe Desktop Overlay..."
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "${bin}" "$@" </dev/null > "${LOG_FILE}" 2>&1 &
+    else
+        nohup "${bin}" "$@" </dev/null > "${LOG_FILE}" 2>&1 &
+    fi
+    local new_pid=$!
+    disown "${new_pid}" 2>/dev/null || true
+    echo "${new_pid}" > "${PID_FILE}"
+
+    # Wait briefly to confirm it didn't immediately crash
+    sleep 0.5
+    if kill -0 "${new_pid}" 2>/dev/null; then
+        echo "✓ Mizzle started successfully (PID: ${new_pid})."
+        echo "  Log output: ${LOG_FILE}"
+    else
+        echo "✗ Failed to start Mizzle. Check logs at: ${LOG_FILE}" >&2
+        cat "${LOG_FILE}" >&2
+        rm -f "${PID_FILE}"
+        return 1
+    fi
+}
+
+cmd_stop() {
+    if ! is_running; then
+        echo "Mizzle is not currently running."
+        rm -f "${PID_FILE}"
+        return 0
+    fi
+
+    echo "Stopping Mizzle..."
+    local pid
+    if pid="$(get_pid)"; then
+        for p in ${pid}; do
+            kill "${p}" 2>/dev/null || true
+        done
+
+        # Wait up to 3 seconds for clean exit
+        local waited=0
+        while is_running && [[ ${waited} -lt 30 ]]; do
+            sleep 0.1
+            waited=$((waited + 1))
+        done
+
+        # Force kill if still running
+        if is_running; then
+            pkill -9 -x liquid-glass-ui 2>/dev/null || true
+        fi
+    fi
+
+    rm -f "${PID_FILE}"
+    echo "✓ Mizzle stopped."
+}
+
+cmd_restart() {
+    cmd_stop
+    sleep 0.4
+    cmd_start "$@"
+}
+
+cmd_status() {
+    if is_running; then
+        local pid
+        pid="$(get_pid || echo "unknown")"
+        echo "● Mizzle is active (running)"
+        echo "  PID:  ${pid}"
+        echo "  Logs: ${LOG_FILE}"
+        if [[ -f "${LOG_FILE}" ]]; then
+            echo ""
+            echo "Recent log lines:"
+            tail -n 5 "${LOG_FILE}" | sed 's/^/    /'
+        fi
+    else
+        echo "○ Mizzle is inactive (stopped)"
+        if [[ -f "${PID_FILE}" ]]; then
+            rm -f "${PID_FILE}"
+        fi
+    fi
+}
+
+cmd_logs() {
+    if [[ ! -f "${LOG_FILE}" ]]; then
+        echo "No log file found at: ${LOG_FILE}"
+        return 0
+    fi
+
+    if [[ "${1:-}" == "-f" || "${1:-}" == "--follow" ]]; then
+        tail -f "${LOG_FILE}"
+    else
+        tail -n 30 "${LOG_FILE}"
+    fi
+}
+
+show_help() {
+    cat <<EOF
+Mizzle - macOS Tahoe Liquid Glass Desktop Overlay for Linux/Wayland (v${VERSION})
+
+Usage:
+  mizzle [command] [options]
+
+Commands:
+  start [options]     Start Mizzle in the background
+  stop                Stop running Mizzle instance
+  restart [options]   Restart Mizzle
+  status              Check running status
+  logs [-f]           View or follow Mizzle log output
+  version             Show version information
+  help, -h, --help    Show this help message
+
+Options passed to 'start' or 'restart':
+  --overlay           Run as full-screen Wayland overlay (default)
+  --window            Run in a standard window
+  --silk-bg           Launch with animated Lake Tahoe backdrop
+  --demo-bg           Launch with animated procedural Optics Lab backdrop
+
+Hotkeys while Mizzle is running:
+  1 / 2 / 3 / 4       Switch Glass Presets (Clear / Frosted / Smoked / Aqua)
+  I                   Cycle Dock Icon Styles
+  B                   Cycle Backdrops (Live Desktop / Lake Tahoe / Optics Lab)
+  R                   Re-capture live desktop backdrop
+  F / A / W           Toggle Finder window / Alert dialog / Widgets
+  T / C / S           Toggle Glass Tuner / Control Center / Spotlight
+  Esc / Q             Exit overlay
+EOF
+}
+
+# Main command dispatch
+case "${1:-}" in
+    start)
+        shift
+        cmd_start "$@"
+        ;;
+    stop)
+        cmd_stop
+        ;;
+    restart)
+        shift
+        cmd_restart "$@"
+        ;;
+    status)
+        cmd_status
+        ;;
+    logs)
+        shift
+        cmd_logs "$@"
+        ;;
+    version|-v|--version)
+        echo "Mizzle v${VERSION} (macOS Tahoe Edition)"
+        ;;
+    help|-h|--help)
+        show_help
+        ;;
+    "")
+        if is_running; then
+            cmd_status
+        else
+            cmd_start
+        fi
+        ;;
+    *)
+        # If an unknown option like --window or --silk-bg is given, assume 'start'
+        if [[ "${1}" == --* ]]; then
+            cmd_start "$@"
+        else
+            echo "Unknown command: ${1}" >&2
+            echo "Run 'mizzle --help' for available commands." >&2
+            exit 1
+        fi
+        ;;
+esac

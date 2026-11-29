@@ -5,17 +5,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <fstream>
 
 namespace lg {
 
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-
-struct Rgba {
-    double r, g, b, a;
-};
 
 void pathRoundedRect(cairo_t* cr, float x, float y, float w, float h, float r) {
     float rad = std::min(r, std::min(w, h) * 0.5f);
@@ -202,7 +200,7 @@ void drawMoonGlyph(cairo_t* cr, float cx, float cy, float size, Rgba col) {
     cairo_restore(cr);
 }
 
-void drawControlCenterGlyph(cairo_t* cr, float cx, float cy, float size, Rgba col) {
+[[maybe_unused]] void drawControlCenterGlyph(cairo_t* cr, float cx, float cy, float size, Rgba col) {
     cairo_save(cr);
     cairo_new_path(cr);
     cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a);
@@ -565,6 +563,8 @@ std::string toLower(const std::string& s) {
 
 LiquidGlassUi::LiquidGlassUi() {
     quickCircleState_[0] = true;
+    tracker_.init();
+    readBatteryInfo();
     applyPreset(GlassPreset::Clear);
 }
 
@@ -664,6 +664,87 @@ LiquidGlassUi::Rect LiquidGlassUi::menuBarRect() const {
     return {0.0f, 0.0f, static_cast<float>(width_), 26.0f};
 }
 
+LiquidGlassUi::Rect LiquidGlassUi::appleLogoRect() const {
+    return {8.0f, 0.0f, 24.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::clockRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 146.0f, 0.0f, 136.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::ccGlyphRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 180.0f, 0.0f, 26.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::spotGlyphRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 208.0f, 0.0f, 24.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::batteryStatusRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 246.0f, 0.0f, 32.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::wifiStatusRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 276.0f, 0.0f, 24.0f, 26.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::micPillRect() const {
+    Rect mb = menuBarRect();
+    return {mb.w - 316.0f, 3.0f, 32.0f, 20.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::appleMenuRect() const {
+    return {8.0f, 28.0f, 238.0f, 344.0f};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::aboutDialogRect() const {
+    float w = 400.0f;
+    float h = 330.0f;
+    float x = (static_cast<float>(width_) - w) * 0.5f + aboutDx_;
+    float y = (static_cast<float>(height_) - h) * 0.42f + aboutDy_;
+    return {x, y, w, h};
+}
+
+LiquidGlassUi::Rect LiquidGlassUi::dockMenuRect() const {
+    int count = static_cast<int>(tracker_.items().size());
+    if (dockMenuTargetIdx_ < 0 || dockMenuTargetIdx_ >= count) {
+        return Rect{};
+    }
+    const auto& item = tracker_.items()[dockMenuTargetIdx_];
+    float menuW = 186.0f;
+    float menuH = item.isRunning ? 124.0f : 96.0f;
+    Rect ir = dockIconRect(dockMenuTargetIdx_);
+    float menuX = std::clamp(ir.x + ir.w * 0.5f - menuW * 0.5f, 10.0f, width_ - menuW - 10.0f);
+    float menuY = dockRect().y - menuH - 8.0f;
+    return Rect{menuX, menuY, menuW, menuH};
+}
+
+void LiquidGlassUi::readBatteryInfo() {
+    std::ifstream capFile("/sys/class/power_supply/BAT0/capacity");
+    if (capFile) {
+        int cap = 100;
+        if (capFile >> cap) batteryPercent_ = std::clamp(cap, 0, 100);
+    } else {
+        batteryPercent_ = 100;
+    }
+
+    std::ifstream statFile("/sys/class/power_supply/BAT0/status");
+    if (statFile) {
+        std::string st;
+        if (statFile >> st) batteryCharging_ = (st == "Charging");
+    }
+}
+
+int LiquidGlassUi::dockItemCount() const {
+    int count = static_cast<int>(tracker_.items().size());
+    return std::max(1, count);
+}
+
 LiquidGlassUi::Rect LiquidGlassUi::spotlightRect() const {
     float w = std::min(460.0f, static_cast<float>(width_) - 120.0f);
     float x = (static_cast<float>(width_) - w) * 0.5f + spotDx_;
@@ -737,10 +818,11 @@ LiquidGlassUi::Rect LiquidGlassUi::sliderRectInTuner(int index) const {
 }
 
 LiquidGlassUi::Rect LiquidGlassUi::dockRect() const {
+    int count = dockItemCount();
     float baseIcon = 38.0f;
     float gap = 9.0f;
     float padX = 12.0f;
-    float totalW = padX * 2.0f + kDockItemCount * baseIcon + (kDockItemCount - 1) * gap + 12.0f;
+    float totalW = padX * 2.0f + count * baseIcon + (count - 1) * gap + 12.0f;
     float h = 54.0f;
     float x = (static_cast<float>(width_) - totalW) * 0.5f;
     float y = static_cast<float>(height_) - h - 10.0f;
@@ -749,9 +831,10 @@ LiquidGlassUi::Rect LiquidGlassUi::dockRect() const {
 
 LiquidGlassUi::Rect LiquidGlassUi::dockIconRect(int index) const {
     Rect dk = dockRect();
+    int count = dockItemCount();
     float scale = (pressedDockIdx_ == index) ? 0.90f : 1.0f;
     float size = 38.0f * scale;
-    float cx = dk.x + 12.0f + 19.0f + index * 47.0f + (index == kDockItemCount - 1 ? 12.0f : 0.0f);
+    float cx = dk.x + 12.0f + 19.0f + index * 47.0f + (index == count - 1 ? 12.0f : 0.0f);
     float bounceLift = 0.0f;
     if (bouncingDockIdx_ == index && dockBounceAge_ < 0.55f) {
         float t = dockBounceAge_ / 0.55f;
@@ -763,6 +846,17 @@ LiquidGlassUi::Rect LiquidGlassUi::dockIconRect(int index) const {
 
 bool LiquidGlassUi::tick(float dtSec, float timeSec) {
     bool changed = false;
+
+    // Periodically poll app tracker for open windows and focus changes
+    appTrackerPollTimer_ += dtSec;
+    if (appTrackerPollTimer_ >= 0.40f) {
+        appTrackerPollTimer_ = 0.0f;
+        if (tracker_.refresh()) {
+            changed = true;
+            dirty_ = true;
+        }
+        readBatteryInfo();
+    }
 
     std::time_t now = std::time(nullptr);
     std::tm tmNow{};
@@ -832,6 +926,44 @@ void LiquidGlassUi::onPointerMove(float x, float y) {
     pointerY_ = y;
     pointerInside_ = true;
 
+    if (showAppleMenu_) {
+        Rect ap = appleMenuRect();
+        int newHover = -1;
+        if (ap.contains(x, y)) {
+            float curY = ap.y + 6.0f;
+            for (int i = 0; i < 10; ++i) {
+                if (y >= curY && y < curY + 25.0f) {
+                    newHover = i;
+                    break;
+                }
+                curY += 25.0f;
+                if (i == 0 || i == 2 || i == 3 || i == 4 || i == 7) curY += 7.0f;
+            }
+        }
+        if (newHover != hoveredAppleMenuItem_) {
+            hoveredAppleMenuItem_ = newHover;
+            dirty_ = true;
+        }
+    }
+
+    if (showDockMenu_) {
+        Rect dm = dockMenuRect();
+        int newHover = -1;
+        if (dm.contains(x, y)) {
+            if (y >= dm.y + 40.0f && y < dm.y + 64.0f) {
+                newHover = 0;
+            } else if (y >= dm.y + 72.0f && y < dm.y + 96.0f) {
+                newHover = 1;
+            } else if (y >= dm.y + 96.0f && y < dm.y + 120.0f) {
+                newHover = 2;
+            }
+        }
+        if (newHover != hoveredDockMenuItem_) {
+            hoveredDockMenuItem_ = newHover;
+            dirty_ = true;
+        }
+    }
+
     if (dragTarget_ == DragTarget::None) return;
 
     float dx = x - dragStartX_;
@@ -843,6 +975,7 @@ void LiquidGlassUi::onPointerMove(float x, float y) {
         case DragTarget::FinderWindow: findDx_ = dragBaseDx_ + dx; findDy_ = dragBaseDy_ + dy; dirty_ = true; break;
         case DragTarget::Tuner: tunerDx_ = dragBaseDx_ + dx; tunerDy_ = dragBaseDy_ + dy; dirty_ = true; break;
         case DragTarget::AlertDialog: alertDx_ = dragBaseDx_ + dx; alertDy_ = dragBaseDy_ + dy; dirty_ = true; break;
+        case DragTarget::AboutDialog: aboutDx_ = dragBaseDx_ + dx; aboutDy_ = dragBaseDy_ + dy; dirty_ = true; break;
         default: updateSliderFromPointer(dragTarget_, x); break;
     }
 }
@@ -851,7 +984,7 @@ void LiquidGlassUi::onPointerLeave() {
     pointerInside_ = false;
 }
 
-void LiquidGlassUi::onPointerDown(float x, float y) {
+void LiquidGlassUi::onPointerDown(float x, float y, int button) {
     pointerX_ = x;
     pointerY_ = y;
     pointerInside_ = true;
@@ -860,13 +993,96 @@ void LiquidGlassUi::onPointerDown(float x, float y) {
     clickAgeSec_ = 0.0f;
     clickActive_ = true;
 
+    // Right Click: button == 3
+    if (button == 3) {
+        if (dockRect().contains(x, y)) {
+            int count = dockItemCount();
+            for (int i = 0; i < count; ++i) {
+                if (dockIconRect(i).contains(x, y)) {
+                    dockMenuTargetIdx_ = i;
+                    showDockMenu_ = true;
+                    showAppleMenu_ = false;
+                    dirty_ = true;
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
+    // Left Click: button == 1
+    if (showDockMenu_) {
+        if (handleDockMenuClick(x, y)) {
+            showDockMenu_ = false;
+            dirty_ = true;
+            return;
+        }
+        showDockMenu_ = false;
+        dirty_ = true;
+    }
+
+    if (showAppleMenu_) {
+        if (handleAppleMenuClick(x, y)) {
+            showAppleMenu_ = false;
+            dirty_ = true;
+            return;
+        }
+        showAppleMenu_ = false;
+        dirty_ = true;
+    }
+
+    if (showAboutThisMac_) {
+        if (handleAboutClick(x, y)) {
+            showAboutThisMac_ = false;
+            dirty_ = true;
+            return;
+        }
+        Rect ab = aboutDialogRect();
+        if (ab.contains(x, y)) {
+            dragTarget_ = DragTarget::AboutDialog;
+            dragStartX_ = x; dragStartY_ = y;
+            dragBaseDx_ = aboutDx_; dragBaseDy_ = aboutDy_;
+            return;
+        } else {
+            showAboutThisMac_ = false;
+            dirty_ = true;
+        }
+    }
+
     Rect mb = menuBarRect();
     if (mb.contains(x, y)) {
+        if (appleLogoRect().contains(x, y)) {
+            showAppleMenu_ = !showAppleMenu_;
+            showDockMenu_ = false;
+            dirty_ = true;
+            return;
+        }
+        if (clockRect().contains(x, y)) {
+            showWidgets_ = !showWidgets_;
+            dirty_ = true;
+            return;
+        }
+        if (ccGlyphRect().contains(x, y)) {
+            showControlCenter_ = !showControlCenter_;
+            dirty_ = true;
+            return;
+        }
+        if (spotGlyphRect().contains(x, y)) {
+            showSpotlight_ = !showSpotlight_;
+            spotlightFocused_ = showSpotlight_;
+            dirty_ = true;
+            return;
+        }
+        if (micPillRect().contains(x, y)) {
+            micActive_ = !micActive_;
+            dirty_ = true;
+            return;
+        }
         float rx = mb.w - 14.0f;
-        if (Rect{rx - 106.0f, 0.0f, 106.0f, 26.0f}.contains(x, y)) { showWidgets_ = !showWidgets_; dirty_ = true; return; }
-        if (Rect{rx - 134.0f, 0.0f, 26.0f, 26.0f}.contains(x, y)) { showControlCenter_ = !showControlCenter_; dirty_ = true; return; }
-        if (Rect{rx - 160.0f, 0.0f, 24.0f, 26.0f}.contains(x, y)) { showSpotlight_ = !showSpotlight_; spotlightFocused_ = showSpotlight_; dirty_ = true; return; }
-        if (Rect{rx - 252.0f, 3.0f, 82.0f, 20.0f}.contains(x, y)) { pendingActions_.requestToggleBackdropMode = true; return; }
+        if (Rect{rx - 400.0f, 3.0f, 82.0f, 20.0f}.contains(x, y)) {
+            pendingActions_.requestToggleBackdropMode = true;
+            return;
+        }
         return;
     }
 
@@ -990,18 +1206,26 @@ void LiquidGlassUi::onPointerDown(float x, float y) {
     }
 
     if (dockRect().contains(x, y)) {
-        for (int i = 0; i < kDockItemCount; ++i) {
+        int count = dockItemCount();
+        for (int i = 0; i < count; ++i) {
             if (dockIconRect(i).contains(x, y)) {
                 pressedDockIdx_ = i;
                 bouncingDockIdx_ = i;
                 dockBounceAge_ = 0.0f;
-                if (i == 0) showFinder_ = !showFinder_;
-                else if (i == 1) showWidgets_ = !showWidgets_;
-                else if (i == 2) pendingActions_.requestToggleBackdropMode = true;
-                else if (i == 3) showAlert_ = !showAlert_;
-                else if (i == 8) { musicPlaying_ = !musicPlaying_; if (musicPlaying_ && trackIndex_ == 0) trackIndex_ = 1; }
-                else if (i == 10) showTuner_ = !showTuner_;
-                else if (i == 11) dockStyle_ = static_cast<DockIconStyle>((static_cast<int>(dockStyle_) + 1) % 4);
+                showDockMenu_ = false;
+
+                const auto& item = tracker_.items()[i];
+                if (item.id == "finder") {
+                    showFinder_ = !showFinder_;
+                } else if (item.id == "widgets") {
+                    showWidgets_ = !showWidgets_;
+                } else if (item.id == "tuner") {
+                    showTuner_ = !showTuner_;
+                } else if (item.id == "trash") {
+                    showAlert_ = !showAlert_;
+                } else {
+                    tracker_.activateItem(i);
+                }
                 dirty_ = true;
                 break;
             }
@@ -1009,7 +1233,8 @@ void LiquidGlassUi::onPointerDown(float x, float y) {
     }
 }
 
-void LiquidGlassUi::onPointerUp(float x, float y) {
+void LiquidGlassUi::onPointerUp(float x, float y, int button) {
+    (void)button;
     dragTarget_ = DragTarget::None;
     if (pressedDockIdx_ >= 0) {
         pressedDockIdx_ = -1;
@@ -1155,6 +1380,48 @@ std::vector<GlassPanelSpec> LiquidGlassUi::collectGlassPanels() const {
     Rect dk = dockRect();
     panels.push_back({dk.x, dk.y, dk.w, dk.h, 19.0f, true, false, {}});
 
+    // 7. Frosted Apple Menu Dropdown (matching Image 1)
+    if (showAppleMenu_) {
+        Rect ap = appleMenuRect();
+        GlassMaterial menuMat = material_;
+        menuMat.frost = 0.88f;
+        menuMat.tintR = 0.95f;
+        menuMat.tintG = 0.96f;
+        menuMat.tintB = 0.98f;
+        menuMat.tintAlpha = 0.82f;
+        menuMat.shadowAlpha = 0.45f;
+        menuMat.refraction = 0.30f;
+        panels.push_back({ap.x, ap.y, ap.w, ap.h, 12.0f, false, true, menuMat});
+    }
+
+    // 8. Frosted Dock Context Menu
+    if (showDockMenu_) {
+        Rect dm = dockMenuRect();
+        GlassMaterial menuMat = material_;
+        menuMat.frost = 0.88f;
+        menuMat.tintR = 0.95f;
+        menuMat.tintG = 0.96f;
+        menuMat.tintB = 0.98f;
+        menuMat.tintAlpha = 0.82f;
+        menuMat.shadowAlpha = 0.40f;
+        menuMat.refraction = 0.30f;
+        panels.push_back({dm.x, dm.y, dm.w, dm.h, 11.0f, false, true, menuMat});
+    }
+
+    // 9. About This Mac Modal Window
+    if (showAboutThisMac_) {
+        Rect ab = aboutDialogRect();
+        GlassMaterial winBody = material_;
+        winBody.frost = 0.88f;
+        winBody.tintR = 0.95f;
+        winBody.tintG = 0.96f;
+        winBody.tintB = 0.98f;
+        winBody.tintAlpha = 0.85f;
+        winBody.shadowAlpha = 0.50f;
+        winBody.refraction = 0.35f;
+        panels.push_back({ab.x, ab.y, ab.w, ab.h, 18.0f, false, true, winBody});
+    }
+
     if (dockStyle_ == DockIconStyle::ClearGlass || dockStyle_ == DockIconStyle::TintedGlass) {
         GlassMaterial iconMat = material_;
         iconMat.refraction = 1.25f;
@@ -1168,7 +1435,8 @@ std::vector<GlassPanelSpec> LiquidGlassUi::collectGlassPanels() const {
             iconMat.tintB = 0.90f;
             iconMat.tintAlpha = 0.20f;
         }
-        for (int i = 0; i < kDockItemCount; ++i) {
+        int count = dockItemCount();
+        for (int i = 0; i < count; ++i) {
             Rect ir = dockIconRect(i);
             panels.push_back({ir.x, ir.y, ir.w, ir.h, ir.w * 0.23f, true, true, iconMat});
         }
@@ -1225,6 +1493,9 @@ void LiquidGlassUi::redrawCairo() {
     if (showTuner_) drawTuner(cr);
     if (showAlert_) drawAlertDialog(cr);
     drawDock(cr);
+    if (showAppleMenu_) drawAppleMenu(cr);
+    if (showDockMenu_) drawDockMenu(cr);
+    if (showAboutThisMac_) drawAboutThisMac(cr);
 
     cairo_destroy(cr);
 }
@@ -1232,41 +1503,72 @@ void LiquidGlassUi::redrawCairo() {
 void LiquidGlassUi::drawMenuBar(cairo_t* cr) const {
     Rect mb = menuBarRect();
     Rgba ink{0.98, 0.99, 1.0, 0.94};
-    Rgba sub{0.92, 0.95, 1.0, 0.84};
+    Rgba sub{0.90, 0.93, 0.98, 0.78};
 
-    cairo_save(cr);
-    cairo_new_path(cr);
-    cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, ink.a);
-    float lx = 18.0f;
-    float ly = 13.0f;
-    cairo_move_to(cr, lx, ly - 6.0f);
-    cairo_line_to(cr, lx + 6.0f, ly + 4.5f);
-    cairo_line_to(cr, lx - 6.0f, ly + 4.5f);
-    cairo_close_path(cr);
-    cairo_fill(cr);
-    cairo_restore(cr);
+    // 1. Apple Logo
+    drawAppleLogo(cr, 18.0f, 13.0f, 13.5f, ink);
 
-    drawText(cr, "Finder", 34.0f, 0.0f, 64.0f, "Sans Bold 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT, true, mb.h);
-    drawText(cr, "File   Edit   View   Go   Window   Help", 84.0f, 0.0f, 300.0f, "Sans 9", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_LEFT, true, mb.h);
+    // 2. Active Application Name in bold (dynamically from window manager)
+    std::string appName = tracker_.activeAppTitle();
+    if (appName.empty()) appName = "Finder";
+    drawText(cr, appName, 32.0f, 0.0f, 140.0f, "Sans Bold 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT, true, mb.h);
 
+    PangoLayout* appLayout = pango_cairo_create_layout(cr);
+    PangoFontDescription* desc = pango_font_description_from_string("Sans Bold 9");
+    pango_layout_set_font_description(appLayout, desc);
+    pango_font_description_free(desc);
+    pango_layout_set_text(appLayout, appName.c_str(), -1);
+    int appW = 0, appH = 0;
+    pango_layout_get_pixel_size(appLayout, &appW, &appH);
+    g_object_unref(appLayout);
+
+    float menusX = 36.0f + static_cast<float>(appW) + 14.0f;
+    drawText(cr, "File   Edit   View   Window   Help", menusX, 0.0f, 260.0f, "Sans 9", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_LEFT, true, mb.h);
+
+    // 3. Right Status Items matching Image 0
     float rx = mb.w - 14.0f;
+
+    // Clock / Date: e.g. "Tue Apr 1  9:41 AM"
     std::time_t now = std::time(nullptr);
     std::tm tmNow{};
     localtime_r(&now, &tmNow);
-    char clockBuf[32];
-    std::strftime(clockBuf, sizeof(clockBuf), "%a %d %b  %H:%M", &tmNow);
+    char clockBuf[64];
+    std::strftime(clockBuf, sizeof(clockBuf), "%a %b %-d  %-I:%M %p", &tmNow);
 
-    drawText(cr, clockBuf, rx - 108.0f, 0.0f, 108.0f, "Sans 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_RIGHT, true, mb.h);
-    drawControlCenterGlyph(cr, rx - 122.0f, 13.0f, 13.0f, ink);
-    drawSearchGlyph(cr, rx - 148.0f, 13.0f, 13.0f, ink);
+    drawText(cr, clockBuf, rx - 128.0f, 0.0f, 128.0f, "Sans 9", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_RIGHT, true, mb.h);
 
+    // Privacy orange dot (diameter 4px)
+    cairo_save(cr);
+    cairo_arc(cr, rx - 138.0f, 13.0f, 2.0, 0.0, 2.0 * kPi);
+    cairo_set_source_rgba(cr, 0.95, 0.58, 0.16, 0.98);
+    cairo_fill(cr);
+    cairo_restore(cr);
+
+    // Control Centre stacked capsule icon
+    drawControlCenterStackedGlyph(cr, rx - 162.0f, 13.0f, 13.0f, ink);
+
+    // Spotlight magnifying glass
+    drawSearchGlyph(cr, rx - 192.0f, 13.0f, 12.5f, ink);
+
+    // Battery icon
+    drawBatteryGlyph(cr, rx - 236.0f, 7.5f, 22.0f, 11.0f, batteryPercent_, batteryCharging_, ink);
+
+    // Wi-Fi icon
+    drawWifiGlyph(cr, rx - 264.0f, 13.0f, 12.5f, wifiOn_ ? ink : Rgba{ink.r, ink.g, ink.b, 0.40});
+
+    // Orange Microphone Pill
+    if (micActive_) {
+        drawMicPill(cr, rx - 308.0f, 3.0f, 32.0f, 20.0f);
+    }
+
+    // Backdrop mode pill
     const char* modeStr = (backdropMode_ == 0 && hasDesktopCapture_)
         ? "Live BG"
         : (backdropMode_ == 2 ? "Optics Lab" : "Lake Tahoe");
-    pathRoundedRect(cr, rx - 252.0f, 3.0f, 82.0f, 20.0f, 10.0f);
+    pathRoundedRect(cr, rx - 400.0f, 3.0f, 82.0f, 20.0f, 10.0f);
     cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
     cairo_fill(cr);
-    drawText(cr, modeStr, rx - 252.0f, 3.0f, 82.0f, "Sans Bold 7.5", 1.0, 1.0, 1.0, 0.94, PANGO_ALIGN_CENTER, true, 20.0f);
+    drawText(cr, modeStr, rx - 400.0f, 3.0f, 82.0f, "Sans Bold 7.5", 1.0, 1.0, 1.0, 0.94, PANGO_ALIGN_CENTER, true, 20.0f);
 }
 
 void LiquidGlassUi::drawSpotlight(cairo_t* cr) const {
@@ -1649,39 +1951,604 @@ void LiquidGlassUi::drawTuner(cairo_t* cr) const {
     drawBtn(tn.x + 148.0f, tn.y + tn.h - 36.0f, 122.0f, "Toggle BG (B)");
 }
 
+void LiquidGlassUi::drawAppleLogo(cairo_t* cr, float cx, float cy, float size, Rgba col) const {
+    cairo_save(cr);
+    cairo_translate(cr, cx, cy);
+    float s = size / 20.0f;
+    cairo_scale(cr, s, s);
+
+    cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a);
+
+    // Leaf
+    cairo_new_path(cr);
+    cairo_move_to(cr, 0.6f, -5.6f);
+    cairo_curve_to(cr, 0.6f, -7.2f, 2.4f, -8.0f, 3.4f, -8.0f);
+    cairo_curve_to(cr, 3.6f, -6.4f, 2.0f, -5.2f, 0.6f, -5.6f);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+
+    // Body with bite
+    cairo_new_path(cr);
+    cairo_move_to(cr, 0.0f, -3.6f);
+    cairo_curve_to(cr, -1.2f, -5.0f, -4.0f, -5.0f, -5.4f, -3.0f);
+    cairo_curve_to(cr, -7.2f, -0.4f, -6.4f, 4.4f, -4.0f, 7.6f);
+    cairo_curve_to(cr, -2.8f, 9.2f, -1.0f, 9.2f, 0.0f, 8.0f);
+    cairo_curve_to(cr, 1.0f, 9.2f, 2.8f, 9.2f, 4.0f, 7.6f);
+    cairo_curve_to(cr, 5.6f, 5.2f, 6.2f, 3.0f, 6.4f, 2.4f);
+    // Bite
+    cairo_curve_to(cr, 4.0f, 2.2f, 3.6f, -1.2f, 5.6f, -2.4f);
+    // Top right shoulder
+    cairo_curve_to(cr, 4.8f, -4.2f, 2.4f, -5.0f, 1.0f, -3.6f);
+    cairo_curve_to(cr, 0.4f, -3.2f, 0.2f, -3.2f, 0.0f, -3.6f);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+
+    cairo_restore(cr);
+}
+
+void LiquidGlassUi::drawControlCenterStackedGlyph(cairo_t* cr, float cx, float cy, float size, Rgba col) const {
+    cairo_save(cr);
+    cairo_new_path(cr);
+    cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a);
+    cairo_set_line_width(cr, 1.15);
+    float w = size * 0.88f;
+    float h = size * 0.36f;
+
+    // Top capsule: slider with knob on right
+    pathRoundedRect(cr, cx - w * 0.5f, cy - h - 1.2f, w, h, h * 0.5f);
+    cairo_stroke(cr);
+    cairo_arc(cr, cx + w * 0.22f, cy - h * 0.5f - 1.2f, h * 0.34f, 0.0, 2.0 * kPi);
+    cairo_fill(cr);
+
+    // Bottom capsule: slider with knob on left
+    pathRoundedRect(cr, cx - w * 0.5f, cy + 1.2f, w, h, h * 0.5f);
+    cairo_stroke(cr);
+    cairo_arc(cr, cx - w * 0.22f, cy + h * 0.5f + 1.2f, h * 0.34f, 0.0, 2.0 * kPi);
+    cairo_fill(cr);
+
+    cairo_restore(cr);
+}
+
+void LiquidGlassUi::drawMicPill(cairo_t* cr, float x, float y, float w, float h) const {
+    cairo_save(cr);
+    pathRoundedRect(cr, x, y, w, h, h * 0.5f);
+    cairo_set_source_rgba(cr, 0.94, 0.52, 0.16, 0.96);
+    cairo_fill(cr);
+
+    float cx = x + w * 0.5f;
+    float cy = y + h * 0.5f;
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.98);
+
+    // Mic head capsule
+    pathRoundedRect(cr, cx - 2.5f, cy - 5.5f, 5.0f, 7.0f, 2.5f);
+    cairo_fill(cr);
+
+    // Mic cradle
+    cairo_set_line_width(cr, 1.1);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, cx, cy - 2.0f, 4.2f, 0.1, kPi - 0.1);
+    cairo_stroke(cr);
+
+    // Stem and base
+    cairo_move_to(cr, cx, cy + 2.2f);
+    cairo_line_to(cr, cx, cy + 4.8f);
+    cairo_move_to(cr, cx - 3.0f, cy + 4.8f);
+    cairo_line_to(cr, cx + 3.0f, cy + 4.8f);
+    cairo_stroke(cr);
+
+    cairo_restore(cr);
+}
+
+void LiquidGlassUi::drawBatteryGlyph(cairo_t* cr, float x, float y, float w, float h, int percent, bool charging, Rgba col) const {
+    cairo_save(cr);
+    float bodyW = w - 3.5f;
+    float bodyH = h;
+    float r = 2.5f;
+
+    // Outline
+    pathRoundedRect(cr, x, y, bodyW, bodyH, r);
+    cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a * 0.85);
+    cairo_set_line_width(cr, 1.1);
+    cairo_stroke(cr);
+
+    // Positive terminal nub
+    pathRoundedRect(cr, x + bodyW + 0.5f, y + bodyH * 0.5f - 2.0f, 2.0f, 4.0f, 1.0f);
+    cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a * 0.70);
+    cairo_fill(cr);
+
+    // Battery fill
+    float fillPct = std::clamp(percent / 100.0f, 0.05f, 1.0f);
+    float innerW = (bodyW - 4.0f) * fillPct;
+    if (innerW > 0.5f) {
+        pathRoundedRect(cr, x + 2.0f, y + 2.0f, innerW, bodyH - 4.0f, 1.5f);
+        if (charging) {
+            cairo_set_source_rgba(cr, 0.32, 0.85, 0.45, 0.96);
+        } else if (percent > 20) {
+            cairo_set_source_rgba(cr, col.r, col.g, col.b, col.a * 0.95);
+        } else {
+            cairo_set_source_rgba(cr, 1.0, 0.28, 0.24, 0.95);
+        }
+        cairo_fill(cr);
+    }
+
+    cairo_restore(cr);
+}
+
 void LiquidGlassUi::drawDock(cairo_t* cr) const {
     Rect dk = dockRect();
     Rgba ink = inkPrimary(darkAppearance_);
+    const auto& items = tracker_.items();
+    int count = static_cast<int>(items.size());
 
-    float sepX = dk.x + 12.0f + 11 * 47.0f - 0.5f;
-    cairo_save(cr);
-    cairo_new_path(cr);
-    cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, 0.26);
-    cairo_set_line_width(cr, 1.0);
-    cairo_move_to(cr, sepX, dk.y + 12.0f);
-    cairo_line_to(cr, sepX, dk.y + dk.h - 12.0f);
-    cairo_stroke(cr);
-    cairo_restore(cr);
+    // Separator line before the last item (Trash)
+    if (count > 1) {
+        float sepX = dk.x + 12.0f + (count - 1) * 47.0f - 2.5f;
+        cairo_save(cr);
+        cairo_new_path(cr);
+        cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, 0.22);
+        cairo_set_line_width(cr, 1.0);
+        cairo_move_to(cr, sepX, dk.y + 12.0f);
+        cairo_line_to(cr, sepX, dk.y + dk.h - 12.0f);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
 
-    const bool running[kDockItemCount] = {
-        showFinder_, showWidgets_, backdropMode_ != 0, showAlert_, false, false,
-        false, false, musicPlaying_, true, showTuner_, false,
-    };
-
-    for (int i = 0; i < kDockItemCount; ++i) {
+    for (int i = 0; i < count; ++i) {
+        const auto& item = items[i];
         Rect ir = dockIconRect(i);
-        drawVectorAppIcon(cr, i, ir.x, ir.y, ir.w, dockStyle_);
 
-        float cx = ir.x + ir.w * 0.5f;
-        if (running[i]) {
+        // Try getting loaded desktop/theme icon surface
+        cairo_surface_t* iconSurf = const_cast<AppTracker&>(tracker_).getIconSurface(item.iconName, 48);
+        if (iconSurf) {
+            cairo_save(cr);
+            pathRoundedRect(cr, ir.x, ir.y, ir.w, ir.h, ir.w * 0.22f);
+            cairo_clip(cr);
+            int sw = cairo_image_surface_get_width(iconSurf);
+            int sh = cairo_image_surface_get_height(iconSurf);
+            cairo_translate(cr, ir.x, ir.y);
+            cairo_scale(cr, static_cast<double>(ir.w) / sw, static_cast<double>(ir.h) / sh);
+            cairo_set_source_surface(cr, iconSurf, 0, 0);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        } else if (item.builtinVectorIdx >= 0) {
+            drawVectorAppIcon(cr, item.builtinVectorIdx, ir.x, ir.y, ir.w, dockStyle_);
+        } else {
+            // Sleek fallback vector icon with colored gradient
+            cairo_save(cr);
+            pathRoundedRect(cr, ir.x, ir.y, ir.w, ir.h, ir.w * 0.22f);
+            cairo_pattern_t* pat = cairo_pattern_create_linear(ir.x, ir.y, ir.x, ir.y + ir.h);
+            cairo_pattern_add_color_stop_rgba(pat, 0.0, 0.25, 0.52, 0.95, 0.98);
+            cairo_pattern_add_color_stop_rgba(pat, 1.0, 0.12, 0.28, 0.65, 0.98);
+            cairo_set_source(cr, pat);
+            cairo_fill(cr);
+            cairo_pattern_destroy(pat);
+
+            std::string initial = !item.name.empty() ? item.name.substr(0, 1) : ">";
+            drawText(cr, initial, ir.x, ir.y, ir.w, "Sans Bold 16", 1.0, 1.0, 1.0, 0.95, PANGO_ALIGN_CENTER, true, ir.h);
+            cairo_restore(cr);
+        }
+
+        // Running indicator dot under open apps
+        if (item.isRunning) {
+            float cx = ir.x + ir.w * 0.5f;
+            float cy = dk.y + dk.h - 4.5f;
             cairo_save(cr);
             cairo_new_path(cr);
-            cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, 0.88);
-            cairo_arc(cr, cx, dk.y + dk.h - 4.5f, 1.8f, 0.0, 2.0 * kPi);
+            if (item.isFocused) {
+                // Brighter/larger dot for focused app
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.98);
+                cairo_arc(cr, cx, cy, 2.2f, 0.0, 2.0 * kPi);
+            } else {
+                cairo_set_source_rgba(cr, ink.r, ink.g, ink.b, 0.85);
+                cairo_arc(cr, cx, cy, 1.8f, 0.0, 2.0 * kPi);
+            }
             cairo_fill(cr);
             cairo_restore(cr);
         }
     }
+}
+
+void LiquidGlassUi::drawAppleMenu(cairo_t* cr) const {
+    Rect ap = appleMenuRect();
+    Rgba ink = inkPrimary(darkAppearance_);
+    Rgba sub = inkSecondary(darkAppearance_);
+
+    // Outer subtle 1px border
+    cairo_save(cr);
+    pathRoundedRect(cr, ap.x, ap.y, ap.w, ap.h, 12.0f);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    const char* user = std::getenv("USER");
+    std::string username = user ? user : "User";
+    std::string logOutStr = "Log Out " + username + "...";
+
+    struct MenuItemInfo {
+        int id;
+        std::string title;
+        std::string shortcut;
+        bool separatorAfter;
+    };
+
+    std::vector<MenuItemInfo> items = {
+        {0, "About This Mac", "", true},
+        {1, "System Settings...", "", false},
+        {2, "App Store", "", true},
+        {3, "Recent Items", ">", true},
+        {4, "Force Quit...", "⌥⌘⎋", true},
+        {5, "Sleep", "", false},
+        {6, "Restart...", "", false},
+        {7, "Shut Down...", "", true},
+        {8, "Lock Screen", "⌃⌘Q", false},
+        {9, logOutStr, "⇧⌘Q", false},
+    };
+
+    float curY = ap.y + 6.0f;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto& it = items[i];
+        bool isHovered = (hoveredAppleMenuItem_ == static_cast<int>(i));
+
+        float rowH = 25.0f;
+        float rowY = curY;
+
+        if (isHovered) {
+            // Blue macOS selection pill (matching Image 1)
+            cairo_save(cr);
+            pathRoundedRect(cr, ap.x + 5.0f, rowY, ap.w - 10.0f, rowH, 6.0f);
+            cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98); // #3b82f6 macOS Blue
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+
+        Rgba textCol = isHovered ? Rgba{1.0, 1.0, 1.0, 1.0} : ink;
+        Rgba subCol = isHovered ? Rgba{1.0, 1.0, 1.0, 0.92} : sub;
+
+        // Draw icon on left
+        float iconCx = ap.x + 22.0f;
+        float iconCy = rowY + rowH * 0.5f;
+        cairo_save(cr);
+        cairo_set_source_rgba(cr, textCol.r, textCol.g, textCol.b, textCol.a);
+        switch (it.id) {
+            case 0: // About This Mac / Apple
+                drawAppleLogo(cr, iconCx, iconCy, 12.0f, textCol);
+                break;
+            case 1: // System Settings (gear)
+                drawGearIcon(cr, iconCx, iconCy, 6.5f, textCol, 8);
+                break;
+            case 2: // App Store ('A')
+                drawText(cr, "A", iconCx - 5.0f, rowY, 10.0f, "Sans Bold 9", textCol.r, textCol.g, textCol.b, textCol.a, PANGO_ALIGN_CENTER, true, rowH);
+                break;
+            case 3: // Recent items (clock)
+                cairo_arc(cr, iconCx, iconCy, 5.5, 0.0, 2.0 * kPi);
+                cairo_set_line_width(cr, 1.1);
+                cairo_stroke(cr);
+                cairo_move_to(cr, iconCx, iconCy);
+                cairo_line_to(cr, iconCx, iconCy - 3.2f);
+                cairo_move_to(cr, iconCx, iconCy);
+                cairo_line_to(cr, iconCx + 2.4f, iconCy);
+                cairo_stroke(cr);
+                break;
+            case 4: // Force Quit (circle with cross)
+                cairo_arc(cr, iconCx, iconCy, 5.5, 0.0, 2.0 * kPi);
+                cairo_set_line_width(cr, 1.1);
+                cairo_stroke(cr);
+                cairo_move_to(cr, iconCx - 2.8f, iconCy - 2.8f);
+                cairo_line_to(cr, iconCx + 2.8f, iconCy + 2.8f);
+                cairo_move_to(cr, iconCx + 2.8f, iconCy - 2.8f);
+                cairo_line_to(cr, iconCx - 2.8f, iconCy + 2.8f);
+                cairo_stroke(cr);
+                break;
+            case 5: // Sleep (crescent moon)
+                cairo_arc(cr, iconCx + 1.5f, iconCy, 5.0, 0.7 * kPi, 1.5 * kPi);
+                cairo_arc_negative(cr, iconCx, iconCy, 4.0, 1.5 * kPi, 0.7 * kPi);
+                cairo_close_path(cr);
+                cairo_fill(cr);
+                break;
+            case 6: // Restart (triangle / cycle)
+                cairo_move_to(cr, iconCx + 3.5f, iconCy - 4.5f);
+                cairo_line_to(cr, iconCx - 4.0f, iconCy);
+                cairo_line_to(cr, iconCx + 3.5f, iconCy + 4.5f);
+                cairo_close_path(cr);
+                cairo_fill(cr);
+                break;
+            case 7: // Shut Down (power symbol)
+                cairo_arc(cr, iconCx, iconCy + 0.8f, 5.0, -kPi * 0.7, -kPi * 0.3);
+                cairo_stroke(cr);
+                cairo_move_to(cr, iconCx, iconCy - 4.5f);
+                cairo_line_to(cr, iconCx, iconCy);
+                cairo_stroke(cr);
+                break;
+            case 8: // Lock Screen
+                pathRoundedRect(cr, iconCx - 4.0f, iconCy - 1.0f, 8.0f, 6.5f, 1.5f);
+                cairo_fill(cr);
+                cairo_arc(cr, iconCx, iconCy - 1.5f, 3.2f, kPi, 2.0 * kPi);
+                cairo_set_line_width(cr, 1.1);
+                cairo_stroke(cr);
+                break;
+            case 9: // Log Out (avatar)
+                cairo_arc(cr, iconCx, iconCy - 2.0f, 3.0f, 0.0, 2.0 * kPi);
+                cairo_fill(cr);
+                cairo_arc(cr, iconCx, iconCy + 6.0f, 5.0f, -kPi * 0.85, -kPi * 0.15);
+                cairo_fill(cr);
+                break;
+        }
+        cairo_restore(cr);
+
+        // Title text
+        drawText(cr, it.title, ap.x + 36.0f, rowY, ap.w - 95.0f, "Sans 9", textCol.r, textCol.g, textCol.b, textCol.a, PANGO_ALIGN_LEFT, true, rowH);
+
+        // Shortcut or chevron text
+        if (!it.shortcut.empty()) {
+            drawText(cr, it.shortcut, ap.x + ap.w - 56.0f, rowY, 46.0f, "Sans 8.5", subCol.r, subCol.g, subCol.b, subCol.a, PANGO_ALIGN_RIGHT, true, rowH);
+        }
+
+        curY += rowH;
+
+        if (it.separatorAfter) {
+            float sepY = curY + 3.0f;
+            cairo_save(cr);
+            cairo_move_to(cr, ap.x + 12.0f, sepY);
+            cairo_line_to(cr, ap.x + ap.w - 12.0f, sepY);
+            cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+            cairo_set_line_width(cr, 1.0);
+            cairo_stroke(cr);
+            cairo_restore(cr);
+            curY += 7.0f;
+        }
+    }
+}
+
+void LiquidGlassUi::drawAboutThisMac(cairo_t* cr) const {
+    Rect ab = aboutDialogRect();
+    Rgba ink = inkPrimary(darkAppearance_);
+    Rgba sub = inkSecondary(darkAppearance_);
+
+    // Outer subtle 1px border
+    cairo_save(cr);
+    pathRoundedRect(cr, ab.x, ab.y, ab.w, ab.h, 18.0f);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.20);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    // Large Apple logo
+    drawAppleLogo(cr, ab.x + ab.w * 0.5f, ab.y + 48.0f, 38.0f, ink);
+
+    drawText(cr, "macOS Tahoe", ab.x, ab.y + 76.0f, ab.w, "Sans Bold 14", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_CENTER);
+    drawText(cr, "Mizzle Liquid Glass UI Edition", ab.x, ab.y + 98.0f, ab.w, "Sans 8.5", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_CENTER);
+
+    // Separator line
+    cairo_save(cr);
+    cairo_move_to(cr, ab.x + 24.0f, ab.y + 122.0f);
+    cairo_line_to(cr, ab.x + ab.w - 24.0f, ab.y + 122.0f);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    // Specs
+    float sy = ab.y + 138.0f;
+    auto drawSpec = [&](const char* label, const char* value) {
+        drawText(cr, label, ab.x + 32.0f, sy, 110.0f, "Sans Bold 8.5", sub.r, sub.g, sub.b, sub.a, PANGO_ALIGN_RIGHT);
+        drawText(cr, value, ab.x + 152.0f, sy, ab.w - 180.0f, "Sans 8.5", ink.r, ink.g, ink.b, ink.a, PANGO_ALIGN_LEFT);
+        sy += 24.0f;
+    };
+
+    drawSpec("Operating System", "CachyOS Linux (x86_64)");
+    drawSpec("Compositor", "Wayland (Niri Layer-Shell)");
+    drawSpec("Graphics", "GLSL Dual-Kawase Meniscus Blur");
+    drawSpec("Memory", "32 GB RAM");
+    drawSpec("Mizzle Core", "v1.0.0 (Liquid Glass)");
+
+    // Blue OK Button
+    Rect btn{ab.x + ab.w * 0.5f - 45.0f, ab.y + ab.h - 44.0f, 90.0f, 26.0f};
+    cairo_save(cr);
+    pathRoundedRect(cr, btn.x, btn.y, btn.w, btn.h, 13.0f);
+    cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98);
+    cairo_fill(cr);
+    cairo_restore(cr);
+    drawText(cr, "OK", btn.x, btn.y, btn.w, "Sans Bold 9", 1.0, 1.0, 1.0, 0.98, PANGO_ALIGN_CENTER, true, btn.h);
+}
+
+void LiquidGlassUi::drawDockMenu(cairo_t* cr) const {
+    Rect dm = dockMenuRect();
+    int count = static_cast<int>(tracker_.items().size());
+    if (dockMenuTargetIdx_ < 0 || dockMenuTargetIdx_ >= count) return;
+    const auto& item = tracker_.items()[dockMenuTargetIdx_];
+
+    Rgba ink = inkPrimary(darkAppearance_);
+    Rgba sub = inkSecondary(darkAppearance_);
+
+    // Outer subtle 1px border
+    cairo_save(cr);
+    pathRoundedRect(cr, dm.x, dm.y, dm.w, dm.h, 11.0f);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    // App header
+    drawText(cr, item.name, dm.x + 12.0f, dm.y + 7.0f, dm.w - 24.0f, "Sans Bold 9.5", ink.r, ink.g, ink.b, ink.a);
+    std::string st = item.isRunning ? "Running" : "Application";
+    drawText(cr, st, dm.x + 12.0f, dm.y + 21.0f, dm.w - 24.0f, "Sans 7.5", sub.r, sub.g, sub.b, sub.a);
+
+    // Separator line
+    cairo_save(cr);
+    cairo_move_to(cr, dm.x + 8.0f, dm.y + 36.0f);
+    cairo_line_to(cr, dm.x + dm.w - 8.0f, dm.y + 36.0f);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+    cairo_set_line_width(cr, 1.0);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+
+    // Option 0: Keep in Dock
+    float row0Y = dm.y + 40.0f;
+    float rowH = 24.0f;
+    bool hover0 = (hoveredDockMenuItem_ == 0);
+    if (hover0) {
+        cairo_save(cr);
+        pathRoundedRect(cr, dm.x + 4.0f, row0Y, dm.w - 8.0f, rowH, 5.5f);
+        cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+    Rgba col0 = hover0 ? Rgba{1.0, 1.0, 1.0, 1.0} : ink;
+    if (item.isPinned) {
+        drawText(cr, "✓", dm.x + 10.0f, row0Y, 14.0f, "Sans Bold 9", col0.r, col0.g, col0.b, col0.a, PANGO_ALIGN_LEFT, true, rowH);
+    }
+    drawText(cr, "Keep in Dock", dm.x + 26.0f, row0Y, dm.w - 36.0f, "Sans 9", col0.r, col0.g, col0.b, col0.a, PANGO_ALIGN_LEFT, true, rowH);
+
+    // Separator before Quit if running
+    if (item.isRunning) {
+        cairo_save(cr);
+        cairo_move_to(cr, dm.x + 8.0f, dm.y + 68.0f);
+        cairo_line_to(cr, dm.x + dm.w - 8.0f, dm.y + 68.0f);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.14);
+        cairo_set_line_width(cr, 1.0);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+
+        // Option 1: Quit
+        float row1Y = dm.y + 72.0f;
+        bool hover1 = (hoveredDockMenuItem_ == 1);
+        if (hover1) {
+            cairo_save(cr);
+            pathRoundedRect(cr, dm.x + 4.0f, row1Y, dm.w - 8.0f, rowH, 5.5f);
+            cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        Rgba col1 = hover1 ? Rgba{1.0, 1.0, 1.0, 1.0} : ink;
+        drawText(cr, "Quit", dm.x + 12.0f, row1Y, dm.w - 24.0f, "Sans 9", col1.r, col1.g, col1.b, col1.a, PANGO_ALIGN_LEFT, true, rowH);
+
+        // Option 2: Open
+        float row2Y = dm.y + 96.0f;
+        bool hover2 = (hoveredDockMenuItem_ == 2);
+        if (hover2) {
+            cairo_save(cr);
+            pathRoundedRect(cr, dm.x + 4.0f, row2Y, dm.w - 8.0f, rowH, 5.5f);
+            cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        Rgba col2 = hover2 ? Rgba{1.0, 1.0, 1.0, 1.0} : ink;
+        drawText(cr, "Open", dm.x + 12.0f, row2Y, dm.w - 24.0f, "Sans 9", col2.r, col2.g, col2.b, col2.a, PANGO_ALIGN_LEFT, true, rowH);
+    } else {
+        // Option 1: Open
+        float row1Y = dm.y + 68.0f;
+        bool hover1 = (hoveredDockMenuItem_ == 1);
+        if (hover1) {
+            cairo_save(cr);
+            pathRoundedRect(cr, dm.x + 4.0f, row1Y, dm.w - 8.0f, rowH, 5.5f);
+            cairo_set_source_rgba(cr, 0.23, 0.51, 0.96, 0.98);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+        Rgba col1 = hover1 ? Rgba{1.0, 1.0, 1.0, 1.0} : ink;
+        drawText(cr, "Open", dm.x + 12.0f, row1Y, dm.w - 24.0f, "Sans 9", col1.r, col1.g, col1.b, col1.a, PANGO_ALIGN_LEFT, true, rowH);
+    }
+}
+
+bool LiquidGlassUi::handleAppleMenuClick(float x, float y) {
+    Rect ap = appleMenuRect();
+    if (!ap.contains(x, y)) return false;
+
+    float curY = ap.y + 6.0f;
+    int clickedRow = -1;
+    for (int i = 0; i < 10; ++i) {
+        if (y >= curY && y < curY + 25.0f) {
+            clickedRow = i;
+            break;
+        }
+        curY += 25.0f;
+        if (i == 0 || i == 2 || i == 3 || i == 4 || i == 7) curY += 7.0f;
+    }
+
+    if (clickedRow < 0) return true;
+
+    switch (clickedRow) {
+        case 0:
+            showAboutThisMac_ = true;
+            break;
+        case 1:
+            system("cinnamon-settings & || gnome-control-center & || systemsettings &");
+            break;
+        case 2:
+            system("pamac-manager & || btrfs-assistant & || cachyos-pi &");
+            break;
+        case 3:
+            system("thunar recent:/// & || nemo recent:/// & || nautilus recent:/// &");
+            break;
+        case 4:
+            showAlert_ = true;
+            break;
+        case 5:
+            system("systemctl suspend &");
+            break;
+        case 6:
+            system("systemctl reboot &");
+            break;
+        case 7:
+            system("systemctl poweroff &");
+            break;
+        case 8:
+            system("loginctl lock-session &");
+            break;
+        case 9:
+            system("loginctl terminate-user $USER &");
+            break;
+        default:
+            break;
+    }
+    return true;
+}
+
+bool LiquidGlassUi::handleDockMenuClick(float x, float y) {
+    Rect dm = dockMenuRect();
+    if (!dm.contains(x, y)) return false;
+    int count = static_cast<int>(tracker_.items().size());
+    if (dockMenuTargetIdx_ < 0 || dockMenuTargetIdx_ >= count) return false;
+
+    if (y >= dm.y + 40.0f && y < dm.y + 64.0f) {
+        tracker_.togglePin(dockMenuTargetIdx_);
+        return true;
+    }
+
+    const auto& item = tracker_.items()[dockMenuTargetIdx_];
+    if (item.isRunning) {
+        if (y >= dm.y + 72.0f && y < dm.y + 96.0f) {
+            tracker_.closeItem(dockMenuTargetIdx_);
+            return true;
+        } else if (y >= dm.y + 96.0f && y < dm.y + 120.0f) {
+            tracker_.activateItem(dockMenuTargetIdx_);
+            return true;
+        }
+    } else {
+        if (y >= dm.y + 68.0f && y < dm.y + 92.0f) {
+            tracker_.activateItem(dockMenuTargetIdx_);
+            return true;
+        }
+    }
+    return true;
+}
+
+bool LiquidGlassUi::handleAboutClick(float x, float y) {
+    Rect ab = aboutDialogRect();
+    if (!ab.contains(x, y)) {
+        showAboutThisMac_ = false;
+        dirty_ = true;
+        return true;
+    }
+    Rect btn{ab.x + ab.w * 0.5f - 45.0f, ab.y + ab.h - 44.0f, 90.0f, 26.0f};
+    if (btn.contains(x, y)) {
+        showAboutThisMac_ = false;
+        dirty_ = true;
+        return true;
+    }
+    return false;
 }
 
 } // namespace lg

@@ -201,14 +201,16 @@ void onLeave(GtkEventControllerMotion* ctrl, gpointer userData) {
 
 void onPressed(GtkGestureClick* gesture, int nPress, double x, double y, gpointer userData) {
     auto* state = static_cast<AppState*>(userData);
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
     gtk_widget_grab_focus(GTK_WIDGET(state->glArea));
-    state->ui.onPointerDown(static_cast<float>(x), static_cast<float>(y));
+    state->ui.onPointerDown(static_cast<float>(x), static_cast<float>(y), static_cast<int>(btn));
     gtk_gl_area_queue_render(state->glArea);
 }
 
 void onReleased(GtkGestureClick* gesture, int nPress, double x, double y, gpointer userData) {
     auto* state = static_cast<AppState*>(userData);
-    state->ui.onPointerUp(static_cast<float>(x), static_cast<float>(y));
+    guint btn = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    state->ui.onPointerUp(static_cast<float>(x), static_cast<float>(y), static_cast<int>(btn));
     gtk_gl_area_queue_render(state->glArea);
 }
 
@@ -284,6 +286,7 @@ void onActivate(GtkApplication* app, gpointer userData) {
     gtk_widget_add_controller(glWidget, motion);
 
     GtkGesture* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0); // Allow left, middle, right buttons
     g_signal_connect(click, "pressed", G_CALLBACK(onPressed), state);
     g_signal_connect(click, "released", G_CALLBACK(onReleased), state);
     gtk_widget_add_controller(glWidget, GTK_EVENT_CONTROLLER(click));
@@ -330,7 +333,21 @@ int main(int argc, char** argv) {
             state.backdropMode = 1;
         } else if (std::strcmp(argv[i], "--render-preview") == 0 && i + 1 < argc) {
             std::string err;
-            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err)) {
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 0)) {
+                std::cerr << "Preview render failed: " << err << "\n";
+                return 1;
+            }
+            return 0;
+        } else if (std::strcmp(argv[i], "--render-preview-apple") == 0 && i + 1 < argc) {
+            std::string err;
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 1)) {
+                std::cerr << "Preview render failed: " << err << "\n";
+                return 1;
+            }
+            return 0;
+        } else if (std::strcmp(argv[i], "--render-preview-dock") == 0 && i + 1 < argc) {
+            std::string err;
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 2)) {
                 std::cerr << "Preview render failed: " << err << "\n";
                 return 1;
             }

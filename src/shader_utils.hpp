@@ -1,9 +1,20 @@
 #pragma once
 
 #include <epoxy/gl.h>
+#include <epoxy/egl.h>
 #include <string>
 
 namespace lg {
+
+inline bool hasActiveGlContext() {
+    if (epoxy_has_egl()) {
+        EGLContext ctx = eglGetCurrentContext();
+        if (ctx != EGL_NO_CONTEXT && ctx != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
 
 class ShaderProgram {
 public:
@@ -18,6 +29,7 @@ public:
     bool loadFromFiles(const std::string& vertPath, const std::string& fragPath, std::string& outError);
     void use() const;
     GLuint id() const { return program_; }
+    void destroy();
 
     void setInt(const char* name, int v) const;
     void setFloat(const char* name, float v) const;
@@ -26,7 +38,6 @@ public:
 
 private:
     GLuint program_ = 0;
-    void destroy();
 };
 
 std::string resolveShaderPath(const std::string& filename);

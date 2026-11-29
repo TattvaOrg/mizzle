@@ -66,7 +66,9 @@ ShaderProgram& ShaderProgram::operator=(ShaderProgram&& other) noexcept {
 
 void ShaderProgram::destroy() {
     if (program_ != 0) {
-        glDeleteProgram(program_);
+        if (hasActiveGlContext()) {
+            glDeleteProgram(program_);
+        }
         program_ = 0;
     }
 }
@@ -150,6 +152,24 @@ std::string resolveShaderPath(const std::string& filename) {
     namespace fs = std::filesystem;
     fs::path local = fs::path("shaders") / filename;
     if (fs::exists(local)) return local.string();
+
+    const char* envDir = std::getenv("MIZZLE_SHADERS_DIR");
+    if (envDir && fs::exists(fs::path(envDir) / filename)) {
+        return (fs::path(envDir) / filename).string();
+    }
+
+    const char* home = std::getenv("HOME");
+    if (home) {
+        fs::path userShare = fs::path(home) / ".local/share/mizzle/shaders" / filename;
+        if (fs::exists(userShare)) return userShare.string();
+    }
+
+    fs::path usrLocal = fs::path("/usr/local/share/mizzle/shaders") / filename;
+    if (fs::exists(usrLocal)) return usrLocal.string();
+
+    fs::path usrShare = fs::path("/usr/share/mizzle/shaders") / filename;
+    if (fs::exists(usrShare)) return usrShare.string();
+
 #ifdef LIQUID_GLASS_SHADER_DIR
     fs::path compiled = fs::path(LIQUID_GLASS_SHADER_DIR) / filename;
     if (fs::exists(compiled)) return compiled.string();

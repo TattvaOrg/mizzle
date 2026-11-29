@@ -52,36 +52,45 @@ bool GlassRenderer::init(std::string& outError) {
 }
 
 void GlassRenderer::shutdown() {
+    bool hasCtx = hasActiveGlContext();
     destroyTarget(backdropTarget_);
     for (auto& rt : downTargets_) destroyTarget(rt);
     for (auto& rt : upTargets_) destroyTarget(rt);
 
     if (desktopTex_ != 0) {
-        glDeleteTextures(1, &desktopTex_);
+        if (hasCtx) glDeleteTextures(1, &desktopTex_);
         desktopTex_ = 0;
     }
     if (uiTex_ != 0) {
-        glDeleteTextures(1, &uiTex_);
+        if (hasCtx) glDeleteTextures(1, &uiTex_);
         uiTex_ = 0;
     }
     if (quadVbo_ != 0) {
-        glDeleteBuffers(1, &quadVbo_);
+        if (hasCtx) glDeleteBuffers(1, &quadVbo_);
         quadVbo_ = 0;
     }
     if (quadVao_ != 0) {
-        glDeleteVertexArrays(1, &quadVao_);
+        if (hasCtx) glDeleteVertexArrays(1, &quadVao_);
         quadVao_ = 0;
     }
     hasDesktopTex_ = false;
+
+    progBlit_.destroy();
+    progProcedural_.destroy();
+    progDown_.destroy();
+    progUp_.destroy();
+    progGlass_.destroy();
+    progUi_.destroy();
 }
 
 void GlassRenderer::destroyTarget(RenderTarget& rt) {
+    bool hasCtx = hasActiveGlContext();
     if (rt.tex != 0) {
-        glDeleteTextures(1, &rt.tex);
+        if (hasCtx) glDeleteTextures(1, &rt.tex);
         rt.tex = 0;
     }
     if (rt.fbo != 0) {
-        glDeleteFramebuffers(1, &rt.fbo);
+        if (hasCtx) glDeleteFramebuffers(1, &rt.fbo);
         rt.fbo = 0;
     }
     rt.w = 0;

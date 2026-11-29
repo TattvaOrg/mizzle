@@ -27,7 +27,35 @@ Wayland-native C++20 + GLSL Liquid Glass UI overlay (`gtk4`, `gtk4-layer-shell-0
 - `gtk4`, `gtk4-layer-shell-0`, `epoxy`, `pangocairo`, `egl`
 - `grim` (for live Wayland desktop backdrop capture on `wlroots`/`niri` compositors)
 
-## Quick Start
+## Installation & Control
+
+### Quick Install
+```bash
+./install.sh
+```
+This builds and installs:
+- Executables `mizzle` and `liquid-glass-ui` to `~/.local/bin`
+- Shaders to `~/.local/share/mizzle/shaders`
+- Desktop entry to `~/.local/share/applications/mizzle.desktop`
+- Pinned applications configuration to `~/.config/mizzle/dock_apps.json`
+
+### Terminal Control Commands
+```bash
+mizzle start        # Start Mizzle in the background
+mizzle start --demo-bg # Start with animated procedural backdrop
+mizzle stop         # Stop running Mizzle overlay
+mizzle restart      # Restart Mizzle
+mizzle status       # Show status, PID, and recent logs
+mizzle logs -f      # Follow live logs
+```
+
+### Uninstallation
+```bash
+./uninstall.sh
+```
+Completely removes all Mizzle binaries, shaders, configuration, desktop entries, and caches from your PC.
+
+## Quick Start (Direct View)
 
 ```bash
 ./view.sh            # Build and launch full-screen Wayland overlay
