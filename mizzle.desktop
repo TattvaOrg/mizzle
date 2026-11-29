@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=Mizzle
+Comment=macOS Tahoe Liquid Glass Desktop Overlay for Linux
+Exec=mizzle start
+Icon=preferences-desktop-theme
+Terminal=false
+Type=Application
+Categories=Utility;DesktopSettings;
+Actions=Stop;Restart;
+
+[Desktop Action Stop]
+Name=Stop Mizzle
+Exec=mizzle stop
+
+[Desktop Action Restart]
+Name=Restart Mizzle
+Exec=mizzle restart

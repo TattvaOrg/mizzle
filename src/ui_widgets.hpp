@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_tracker.hpp"
 #include "config_store.hpp"
 #include "glass_renderer.hpp"
 #include "system_info.hpp"
@@ -11,6 +12,13 @@
 #include <vector>
 
 namespace lg {
+
+struct Rgba {
+    double r = 0.0;
+    double g = 0.0;
+    double b = 0.0;
+    double a = 1.0;
+};
 
 enum class GlassPreset {
     Clear = 0,
@@ -96,7 +104,7 @@ public:
     void onPointerMove(float x, float y, SurfaceRole role = SurfaceRole::All);
     void onPointerLeave(SurfaceRole role = SurfaceRole::All);
     void onPointerDown(float x, float y, int button = 1, SurfaceRole role = SurfaceRole::All);
-    void onPointerUp(float x, float y, SurfaceRole role = SurfaceRole::All);
+    void onPointerUp(float x, float y, int button = 1, SurfaceRole role = SurfaceRole::All);
     bool onKeyPressed(uint32_t keyval, uint32_t unicodeChar, bool ctrl);
 
     // IPC toggles
@@ -112,6 +120,8 @@ public:
     std::vector<UiRect> collectInputRects(SurfaceRole role, bool& wantFullScreenCapture) const;
     bool renderUiIfDirty(int& outWidth, int& outHeight, const uint8_t*& outBgra, SurfaceRole role = SurfaceRole::All);
     UiActions consumeActions();
+
+    AppTracker& appTracker() { return tracker_; }
 
     static constexpr float kMenuBarHeight = 28.0f;
     static constexpr int kDockWindowWidth = 900;
@@ -131,6 +141,7 @@ private:
         FinderWindow,
         Tuner,
         AlertDialog,
+        AboutDialog,
         BrightnessSlider,
         VolumeSlider,
         TunerRefraction,
@@ -176,6 +187,7 @@ private:
     bool hasDesktopCapture_ = false;
     bool envMode_ = false;
 
+    // Desktop overlay component toggles
     bool showWidgets_ = true;
     bool editWidgets_ = false;
     int hoveredWidgetIdx_ = -1;
@@ -185,9 +197,25 @@ private:
     bool showAlert_ = false;
     bool showTuner_ = false;
 
-    // Menu bar dropdowns: -1=none, 0=Apple/Mizzle, 1=File, 2=Edit, 3=View, 4=Window, 5=Help
+    // macOS Tahoe Menu Bar dropdowns & dialogs
+    bool showAppleMenu_ = false;
+    int hoveredAppleMenuItem_ = -1;
+    bool showAboutThisMac_ = false;
+    float aboutDx_ = 0.0f, aboutDy_ = 0.0f;
     int activeMenu_ = -1;
 
+    // Dock context menu state
+    bool showDockMenu_ = false;
+    int dockMenuTargetIdx_ = -1;
+    int hoveredDockMenuItem_ = -1;
+
+    // System status
+    bool micActive_ = true;
+    int batteryPercent_ = 100;
+    bool batteryCharging_ = false;
+    float appTrackerPollTimer_ = 0.0f;
+
+    // Search
     bool spotlightFocused_ = false;
     std::string spotlightQuery_;
     int spotlightSelected_ = 0;
@@ -226,8 +254,10 @@ private:
     float dragBaseDy_ = 0.0f;
     float dragBaseScale_ = 1.0f;
 
-    static constexpr int kDockItemCount = 12; // 11 apps + Trash
-    std::array<float, kDockItemCount> dockIconScale_{};
+    // Dock interactions
+    AppTracker tracker_;
+    static constexpr int kDockItemCount = 12;
+    std::array<float, 64> dockIconScale_{};
     int hoveredDockIdx_ = -1;
     int pressedDockIdx_ = -1;
     int bouncingDockIdx_ = -1;
@@ -249,6 +279,9 @@ private:
     UiRect menuBarRect(int viewW) const;
     UiRect menuTitleRect(int menuIdx) const;
     UiRect menuDropdownRect() const;
+    UiRect appleMenuRect() const;
+    UiRect aboutDialogRect() const;
+    UiRect dockMenuRect(int viewW, int viewH) const;
     UiRect spotlightRect() const;
     UiRect spotlightResultsRect() const;
 
@@ -278,6 +311,7 @@ private:
     UiRect tunerRect() const;
     UiRect sliderRectInTuner(int index) const;
 
+    int dockItemCount() const;
     UiRect dockRectFor(int viewW, int viewH) const;
     UiRect dockIconRectFor(int viewW, int viewH, int index) const;
     UiRect dockTooltipRectFor(int viewW, int viewH) const;
@@ -288,6 +322,7 @@ private:
     void destroySurfaces();
     void redrawSurface(SurfaceRole role);
 
+    // Drawing routines
     void drawMenuBar(cairo_t* cr, int viewW) const;
     void drawMenuDropdown(cairo_t* cr) const;
     void drawSpotlight(cairo_t* cr) const;

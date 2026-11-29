@@ -155,6 +155,12 @@ fi
 
 # 5. Optional cleanup of user config and local clone
 echo -e "${BLUE}[5/5] Cleaning data directories...${NC}"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mizzle"
+rm -rf "$CACHE_DIR" /tmp/mizzle* 2>/dev/null || true
+
+if command -v update-desktop-database &>/dev/null; then
+    update-desktop-database "$LOCAL_PREFIX/share/applications" 2>/dev/null || true
+fi
 if [[ -d "$CONFIG_DIR" ]]; then
     del_config="$(prompt_user "Remove user configuration directory ($CONFIG_DIR)? [y/N]: " "n")"
     if [[ "$del_config" =~ ^[Yy]$ ]]; then

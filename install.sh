@@ -129,7 +129,7 @@ check_deps() {
         missing+=("g++/clang++")
     fi
     if command -v pkg-config &>/dev/null; then
-        for mod in gtk4 gtk4-layer-shell-0 epoxy pangocairo egl; do
+        for mod in gtk4 gtk4-layer-shell-0 epoxy pangocairo egl gdk-pixbuf-2.0; do
             pkg-config --exists "$mod" 2>/dev/null || missing+=("pkg:$mod")
         done
     fi
@@ -271,6 +271,89 @@ if command -v update-desktop-database &>/dev/null; then
     update-desktop-database "$LOCAL_PREFIX/share/applications" 2>/dev/null || true
 fi
 echo -e "${GREEN}  [ok] CLI symlink: $BIN_TARGET -> $INSTALL_DIR/mizzle${NC}"
+
+# Ensure user config directory and default pinned dock apps
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mizzle"
+mkdir -p "$CONFIG_DIR"
+if [[ ! -f "$CONFIG_DIR/dock_apps.json" ]]; then
+    cat > "$CONFIG_DIR/dock_apps.json" << 'EOF'
+[
+  {
+    "id": "finder",
+    "name": "Finder",
+    "exec": "thunar",
+    "desktopFile": "thunar.desktop",
+    "iconName": "system-file-manager",
+    "isPinned": true,
+    "builtinVectorIdx": 0
+  },
+  {
+    "id": "browser",
+    "name": "Safari",
+    "exec": "brave",
+    "desktopFile": "brave-browser.desktop",
+    "iconName": "brave-desktop",
+    "isPinned": true,
+    "builtinVectorIdx": 2
+  },
+  {
+    "id": "terminal",
+    "name": "Terminal",
+    "exec": "alacritty",
+    "desktopFile": "Alacritty.desktop",
+    "iconName": "Alacritty",
+    "isPinned": true,
+    "builtinVectorIdx": 10
+  },
+  {
+    "id": "settings",
+    "name": "System Settings",
+    "exec": "cinnamon-settings",
+    "desktopFile": "cinnamon-settings.desktop",
+    "iconName": "preferences-system",
+    "isPinned": true,
+    "builtinVectorIdx": 9
+  },
+  {
+    "id": "music",
+    "name": "Music",
+    "exec": "",
+    "desktopFile": "",
+    "iconName": "music-app",
+    "isPinned": true,
+    "builtinVectorIdx": 8
+  },
+  {
+    "id": "widgets",
+    "name": "Widgets",
+    "exec": "",
+    "desktopFile": "",
+    "iconName": "view-grid",
+    "isPinned": true,
+    "builtinVectorIdx": 1
+  },
+  {
+    "id": "tuner",
+    "name": "Glass Tuner",
+    "exec": "",
+    "desktopFile": "",
+    "iconName": "preferences-color",
+    "isPinned": true,
+    "builtinVectorIdx": 10
+  },
+  {
+    "id": "trash",
+    "name": "Trash",
+    "exec": "thunar trash:///",
+    "desktopFile": "",
+    "iconName": "user-trash",
+    "isPinned": true,
+    "builtinVectorIdx": 11
+  }
+]
+EOF
+    echo -e "${GREEN}  [ok] Initialized dock pinned apps (~/.config/mizzle/dock_apps.json)${NC}"
+fi
 
 # 4. Compositor & Autostart Integration
 echo -e "${BLUE}[4/6] Configuring desktop environment autostart...${NC}"

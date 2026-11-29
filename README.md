@@ -41,6 +41,8 @@ Non-interactive flags:
 mizzle start         # Start Mizzle Desktop Environment UI
 mizzle stop          # Stop Mizzle
 mizzle restart       # Restart Mizzle
+mizzle status        # Show status, commit, and config location
+mizzle logs -f       # Follow live logs
 mizzle spotlight     # Toggle Spotlight Search (great for compositor keybinds)
 mizzle settings      # Open Shader & Widget Lab
 mizzle cc            # Toggle Control Center

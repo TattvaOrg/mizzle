@@ -13,10 +13,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-struct Rgba {
-    double r, g, b, a;
-};
-
 void pathRoundedRect(cairo_t* cr, float x, float y, float w, float h, float r) {
     float rad = std::min(r, std::min(w, h) * 0.5f);
     cairo_new_sub_path(cr);
@@ -640,25 +636,29 @@ std::string toLower(const std::string& s) {
 }
 
 struct MenuEntry {
-    const char* label;
+    std::string label;
     const char* shortcut;
     bool separator = false;
 };
 
 std::vector<MenuEntry> getMenuEntries(int menuIdx) {
     switch (menuIdx) {
-        case 0: // Apple / Mizzle menu
+        case 0: // Apple menu
             return {
-                {"About Mizzle Desktop", "", false},
+                {"About This Mac", "", false},
                 {"", "", true},
-                {"Shader Lab & Settings...", "T", false},
-                {"Edit Desktop Widgets", "E", false},
-                {"Toggle Dock Auto-Hide", "", false},
-                {"Recapture Desktop", "R", false},
+                {"System Settings...", "", false},
+                {"App Store", "", false},
+                {"Recent Items", ">", false},
                 {"", "", true},
-                {"Lock Screen", "", false},
-                {"Restart Mizzle", "", false},
-                {"Quit Mizzle", "Q", false},
+                {"Force Quit...", "⌥⌘⎋", false},
+                {"", "", true},
+                {"Sleep", "", false},
+                {"Restart...", "", false},
+                {"Shut Down...", "", false},
+                {"", "", true},
+                {"Lock Screen", "⌃⌘Q", false},
+                {std::string("Log Out ") + (std::getenv("USER") ? std::getenv("USER") : "User") + "...", "⇧⌘Q", false},
             };
         case 1: // File
             return {
@@ -700,6 +700,7 @@ std::vector<MenuEntry> getMenuEntries(int menuIdx) {
 
 LiquidGlassUi::LiquidGlassUi() {
     quickCircleState_[0] = true;
+    tracker_.init();
     dockIconScale_.fill(1.0f);
     applyPreset(GlassPreset::Clear);
     refreshDesktopApps();
@@ -1790,7 +1791,7 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
     }
 }
 
-void LiquidGlassUi::onPointerUp(float x, float y, SurfaceRole role) {
+void LiquidGlassUi::onPointerUp(float x, float y, int button, SurfaceRole role) {
     bool wasWidgetDrag = (dragTarget_ == DragTarget::WidgetMove0 ||
                           dragTarget_ == DragTarget::WidgetMove1 ||
                           dragTarget_ == DragTarget::WidgetMove2 ||

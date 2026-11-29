@@ -11,6 +11,7 @@ pkg_check_modules(LAYER_SHELL REQUIRED IMPORTED_TARGET gtk4-layer-shell-0)
 pkg_check_modules(EPOXY REQUIRED IMPORTED_TARGET epoxy)
 pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
+pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
 
 add_executable(liquid-glass-ui
     src/main.cpp
@@ -19,6 +20,7 @@ add_executable(liquid-glass-ui
     src/glass_renderer.cpp
     src/ui_widgets.cpp
     src/preview_dump.cpp
+    src/app_tracker.cpp
     src/system_info.cpp
     src/config_store.cpp
 )
@@ -30,6 +32,7 @@ target_link_libraries(liquid-glass-ui PRIVATE
     PkgConfig::EPOXY
     PkgConfig::PANGOCAIRO
     PkgConfig::EGL
+    PkgConfig::GDK_PIXBUF
     pthread
 )
 

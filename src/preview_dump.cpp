@@ -11,7 +11,7 @@
 
 namespace lg {
 
-bool renderPreviewPng(const std::string& outPath, int width, int height, std::string& outError) {
+bool renderPreviewPng(const std::string& outPath, int width, int height, std::string& outError, int scenario) {
     EGLDisplay dpy = EGL_NO_DISPLAY;
     if (epoxy_has_egl_extension(EGL_NO_DISPLAY, "EGL_EXT_platform_base")) {
         dpy = eglGetPlatformDisplayEXT(0x31DD /* EGL_PLATFORM_SURFACELESS_MESA */, EGL_DEFAULT_DISPLAY, nullptr);
@@ -93,6 +93,16 @@ bool renderPreviewPng(const std::string& outPath, int width, int height, std::st
         LiquidGlassUi ui;
         ui.setViewport(width, height);
         ui.setBackdropModeLabel(1, false);
+
+        if (scenario == 1) {
+            // Open Apple Menu dropdown and hover "Shut Down..." (row 7) matching Image 1
+            ui.onPointerDown(18.0f, 13.0f, 1);
+            ui.onPointerMove(60.0f, 218.0f);
+        } else if (scenario == 2) {
+            // Open Dock right-click context menu above dock icon 2 (Terminal)
+            ui.onPointerDown(width * 0.5f, height - 30.0f, 3);
+            ui.onPointerMove(width * 0.5f, height - 80.0f);
+        }
 
         int uiW = 0, uiH = 0;
         const uint8_t* uiPixels = nullptr;

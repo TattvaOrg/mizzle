@@ -68,7 +68,9 @@ ShaderProgram& ShaderProgram::operator=(ShaderProgram&& other) noexcept {
 
 void ShaderProgram::destroy() {
     if (program_ != 0) {
-        glDeleteProgram(program_);
+        if (hasActiveGlContext()) {
+            glDeleteProgram(program_);
+        }
         program_ = 0;
     }
 }
@@ -159,6 +161,11 @@ std::string resolveShaderPath(const std::string& filename) {
     fs::path local = fs::path("shaders") / filename;
     if (fs::exists(local)) return local.string();
 
+    const char* envDir2 = std::getenv("MIZZLE_SHADERS_DIR");
+    if (envDir2 && fs::exists(fs::path(envDir2) / filename)) {
+        return (fs::path(envDir2) / filename).string();
+    }
+
     std::error_code ec;
     fs::path exePath = fs::read_symlink("/proc/self/exe", ec);
     if (!ec && exePath.has_parent_path()) {
@@ -167,6 +174,18 @@ std::string resolveShaderPath(const std::string& filename) {
         fs::path relLocal = exePath.parent_path() / "shaders" / filename;
         if (fs::exists(relLocal, ec)) return relLocal.lexically_normal().string();
     }
+
+    const char* home = std::getenv("HOME");
+    if (home) {
+        fs::path userShare = fs::path(home) / ".local/share/mizzle/shaders" / filename;
+        if (fs::exists(userShare)) return userShare.string();
+    }
+
+    fs::path usrLocal = fs::path("/usr/local/share/mizzle/shaders") / filename;
+    if (fs::exists(usrLocal)) return usrLocal.string();
+
+    fs::path usrShare = fs::path("/usr/share/mizzle/shaders") / filename;
+    if (fs::exists(usrShare)) return usrShare.string();
 
 #ifdef LIQUID_GLASS_INSTALL_SHADER_DIR
     fs::path installed = fs::path(LIQUID_GLASS_INSTALL_SHADER_DIR) / filename;

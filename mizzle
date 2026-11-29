@@ -27,6 +27,24 @@ is_running() {
     pgrep -x "liquid-glass-ui" >/dev/null 2>&1
 }
 
+ensure_env() {
+    if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+        local uid
+        uid="$(id -u 2>/dev/null || echo 1000)"
+        if [[ -d "/run/user/${uid}" ]]; then
+            export XDG_RUNTIME_DIR="/run/user/${uid}"
+        fi
+    fi
+    if [[ -z "${WAYLAND_DISPLAY:-}" && -n "${XDG_RUNTIME_DIR:-}" ]]; then
+        for sock in "${XDG_RUNTIME_DIR}"/wayland-*; do
+            if [[ -S "${sock}" ]]; then
+                export WAYLAND_DISPLAY="$(basename "${sock}")"
+                break
+            fi
+        done
+    fi
+}
+
 start_daemon() {
     local bin
     if ! bin="$(find_binary)"; then
@@ -37,18 +55,27 @@ start_daemon() {
         echo "mizzle is already running (PID: $(pgrep -x liquid-glass-ui | tr '\n' ' '))"
         return 0
     fi
+    ensure_env
     mkdir -p "$CACHE_DIR"
     export MIZZLE_SHADER_DIR="${MIZZLE_SHADER_DIR:-$HOME/.local/share/mizzle/shaders}"
     if [[ ! -d "$MIZZLE_SHADER_DIR" ]]; then
         MIZZLE_SHADER_DIR="$SCRIPT_DIR/shaders"
     fi
-    nohup "$bin" --env "$@" >"$LOG_FILE" 2>&1 &
-    echo $! > "$PID_FILE"
-    sleep 0.25
+    export MIZZLE_SHADERS_DIR="$MIZZLE_SHADER_DIR"
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$bin" --env "$@" </dev/null >"$LOG_FILE" 2>&1 &
+    else
+        nohup "$bin" --env "$@" </dev/null >"$LOG_FILE" 2>&1 &
+    fi
+    local new_pid=$!
+    disown "$new_pid" 2>/dev/null || true
+    echo "$new_pid" > "$PID_FILE"
+    sleep 0.4
     if is_running; then
-        echo "mizzle desktop environment started."
+        echo "mizzle desktop environment started (PID: $new_pid)."
     else
         echo "mizzle failed to start. Check log: $LOG_FILE" >&2
+        cat "$LOG_FILE" >&2 || true
         exit 1
     fi
 }
@@ -134,6 +161,18 @@ case "$cmd" in
             echo "Repo dir: $SCRIPT_DIR ($(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))"
         fi
         echo "Config: ${XDG_CONFIG_HOME:-$HOME/.config}/mizzle/config.ini"
+        ;;
+    logs)
+        shift
+        if [[ ! -f "$LOG_FILE" ]]; then
+            echo "No log file found at: $LOG_FILE"
+            exit 0
+        fi
+        if [[ "${1:-}" == "-f" || "${1:-}" == "--follow" ]]; then
+            tail -f "$LOG_FILE"
+        else
+            tail -n 30 "$LOG_FILE"
+        fi
         ;;
     spotlight|cc|control-center|settings|tuner|apps|finder|widgets|edit-widgets|recapture)
         bin="$(find_binary)" || { echo "mizzle: binary not found." >&2; exit 1; }

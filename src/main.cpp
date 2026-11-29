@@ -381,7 +381,8 @@ void onPressed(GtkGestureClick* gesture, int nPress, double x, double y, gpointe
 
 void onReleased(GtkGestureClick* gesture, int nPress, double x, double y, gpointer userData) {
     auto* sw = static_cast<SurfaceWindow*>(userData);
-    sw->app->ui.onPointerUp(static_cast<float>(x), static_cast<float>(y), sw->role);
+    int btn = static_cast<int>(gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)));
+    sw->app->ui.onPointerUp(static_cast<float>(x), static_cast<float>(y), btn, sw->role);
     syncEnvWindowVisibilityAndZones(sw->app);
     queueAllVisibleSurfaces(sw->app);
 }
@@ -687,7 +688,21 @@ int main(int argc, char** argv) {
             return sendIpcCommand(argv[i + 1]) ? 0 : 1;
         } else if (std::strcmp(argv[i], "--render-preview") == 0 && i + 1 < argc) {
             std::string err;
-            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err)) {
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 0)) {
+                std::cerr << "Preview render failed: " << err << "\n";
+                return 1;
+            }
+            return 0;
+        } else if (std::strcmp(argv[i], "--render-preview-apple") == 0 && i + 1 < argc) {
+            std::string err;
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 1)) {
+                std::cerr << "Preview render failed: " << err << "\n";
+                return 1;
+            }
+            return 0;
+        } else if (std::strcmp(argv[i], "--render-preview-dock") == 0 && i + 1 < argc) {
+            std::string err;
+            if (!lg::renderPreviewPng(argv[i + 1], 1440, 900, err, 2)) {
                 std::cerr << "Preview render failed: " << err << "\n";
                 return 1;
             }
