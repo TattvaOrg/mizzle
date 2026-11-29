@@ -174,6 +174,18 @@ private:
     int height_ = 820;
     int scale_ = 1;
 
+    // Cached left menu-bar layout (computed in drawMenuBar, reused for hit-testing).
+    // Index 0 = active app name, 1..6 = File, Edit, View, Go, Window, Help.
+    mutable float leftItemX_[7] = {};
+    mutable float leftItemW_[7] = {};
+
+    // Cached right menu-bar layout (computed in drawMenuBar, reused for hit-testing).
+    // Icon centers left-to-right: bluetooth, wifi, search, control center.
+    mutable float rightIconCX_[4] = {};
+    mutable float rightDotCX_ = 0.0f;
+    mutable float rightTimeX_ = 0.0f; // left edge of time text
+    mutable float rightTimeW_ = 0.0f; // width of time text
+
     GlassPreset preset_ = GlassPreset::Clear;
     DockIconStyle dockStyle_ = DockIconStyle::Default;
     bool dockAutoHide_ = false;
