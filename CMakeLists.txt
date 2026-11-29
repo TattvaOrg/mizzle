@@ -49,6 +49,4 @@ target_compile_definitions(liquid-glass-ui PRIVATE
 )
 
 install(TARGETS liquid-glass-ui RUNTIME DESTINATION bin)
-install(PROGRAMS mizzle DESTINATION bin)
-install(FILES mizzle.desktop DESTINATION share/applications)
 install(DIRECTORY shaders/ DESTINATION share/mizzle/shaders)

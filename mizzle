@@ -62,10 +62,6 @@ start_daemon() {
         MIZZLE_SHADER_DIR="$SCRIPT_DIR/shaders"
     fi
     export MIZZLE_SHADERS_DIR="$MIZZLE_SHADER_DIR"
-    if [[ "${1:-}" == "--foreground" || "${1:-}" == "-f" ]]; then
-        shift
-        exec "$bin" --env "$@"
-    fi
     if command -v setsid >/dev/null 2>&1; then
         setsid "$bin" --env "$@" </dev/null >"$LOG_FILE" 2>&1 &
     else
