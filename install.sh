@@ -356,7 +356,7 @@ EOF
 fi
 
 # 4. Compositor & Autostart Integration
-echo -e "${BLUE}[4/6] Configuring desktop environment autostart & systemd service...${NC}"
+echo -e "${BLUE}[4/6] Configuring desktop environment autostart...${NC}"
 AUTOSTART_DIR="$HOME/.config/autostart"
 mkdir -p "$AUTOSTART_DIR"
 cat <<'EOF' > "$AUTOSTART_DIR/mizzle.desktop"
@@ -371,41 +371,7 @@ X-GNOME-Autostart-enabled=true
 EOF
 echo -e "${GREEN}  [ok] Configured XDG autostart (~/.config/autostart/mizzle.desktop)${NC}"
 
-SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
-mkdir -p "$SYSTEMD_USER_DIR"
-cat <<EOF > "$SYSTEMD_USER_DIR/mizzle.service"
-[Unit]
-Description=Mizzle macOS Tahoe Liquid Glass Desktop Environment UI
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-Type=simple
-ExecStart=$LOCAL_PREFIX/bin/mizzle start --foreground
-Restart=on-failure
-RestartSec=1s
-
-[Install]
-WantedBy=graphical-session.target
-EOF
-
-if command -v systemctl &>/dev/null; then
-    systemctl --user daemon-reload 2>/dev/null || true
-    systemctl --user enable mizzle.service 2>/dev/null || true
-    echo -e "${GREEN}  [ok] Configured systemd user service (~/.config/systemd/user/mizzle.service)${NC}"
-fi
-
-NIRI_DIR="$HOME/.config/niri"
-NIRI_CONFIG="$NIRI_DIR/config.kdl"
-if [[ ! -f "$NIRI_CONFIG" ]]; then
-    mkdir -p "$NIRI_DIR"
-    if [[ -f "$HOME/.config.bak/niri/config.kdl" ]]; then
-        cp "$HOME/.config.bak/niri/config.kdl" "$NIRI_CONFIG"
-    elif [[ -f "$HOME/.local/share/lniri/config.kdl" ]]; then
-        cp "$HOME/.local/share/lniri/config.kdl" "$NIRI_CONFIG"
-    fi
-fi
-
+NIRI_CONFIG="$HOME/.config/niri/config.kdl"
 if [[ -f "$NIRI_CONFIG" ]]; then
     python3 - <<PYEOF 2>/dev/null || true
 kdl_path = "$NIRI_CONFIG"
@@ -448,32 +414,15 @@ def remove_mizzle_layer_rules(text):
 
 content = remove_mizzle_layer_rules(content)
 lines = [ln for ln in content.splitlines(True) if not ('spawn-at-startup' in ln and 'mizzle' in ln)]
-addition = """
-
-// Mizzle macOS Tahoe Liquid Glass Desktop Environment
-layer-rule {
-    match namespace="^mizzle-"
-    background-effect {
-        blur true
-    }
-}
-
-spawn-at-startup "mizzle" "start"
-"""
-content = "".join(lines).rstrip() + addition
+content = "".join(lines).rstrip() + "\n\n// Start Mizzle Desktop Environment UI\nspawn-at-startup \"mizzle\" \"start\"\n"
 with open(kdl_path, "w") as f:
     f.write(content)
 PYEOF
-    NIRI_BIN=""
-    if [[ -x "/usr/local/bin/lniri" ]]; then NIRI_BIN="/usr/local/bin/lniri"
-    elif command -v lniri &>/dev/null; then NIRI_BIN="lniri"
-    elif command -v niri &>/dev/null; then NIRI_BIN="niri"
-    fi
-    if [[ -n "$NIRI_BIN" ]] && "$NIRI_BIN" validate >/dev/null 2>&1; then
+    if command -v niri &>/dev/null && niri validate >/dev/null 2>&1; then
         niri msg action load-config-file >/dev/null 2>&1 || true
-        echo -e "${GREEN}  [ok] Configured Niri layer-rule blur & autostart (validated config.kdl)${NC}"
+        echo -e "${GREEN}  [ok] Configured Niri startup and validated config.kdl${NC}"
     else
-        echo -e "${GREEN}  [ok] Added Mizzle startup & layer-rules to Niri config${NC}"
+        echo -e "${GREEN}  [ok] Added Mizzle startup entry to Niri config${NC}"
     fi
 fi
 
