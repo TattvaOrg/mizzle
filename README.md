@@ -4,6 +4,11 @@ Wayland-native **macOS Tahoe Liquid Glass Desktop Environment UI** (`gtk4`, `gtk
 
 Mizzle runs as a non-blocking desktop UI layer alongside your existing Wayland compositor (such as `niri`, `hyprland`, or `sway`) using independent layer-shell surfaces—without acting as a window manager or blocking your windows.
 
+>[!IMPORTANT]
+> Once the rendering method changes, the lichi ui looks like will be fixed.
+
+<img width="1365" height="766" alt="mizzle" src="https://github.com/user-attachments/assets/04c6d973-4d50-4438-b3e9-9b838cad2651" />
+
 ## Features
 
 - **GLSL Liquid Glass Material** (`shaders/liquid_glass.frag`):
