@@ -297,8 +297,8 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = !isEnv && (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
-    int bgStyle = (isEnv && state->backdropMode == 0) ? 2 : ((state->backdropMode == 2) ? 1 : 0);
+    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    int bgStyle = (state->backdropMode == 2) ? 1 : 0;
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
 
@@ -385,7 +385,7 @@ gboolean onTickTimeout(gpointer userData) {
 
     bool proceduralAnimated = (state->backdropMode != 0) ||
                               (state->mode != RunMode::DesktopEnv && !state->hasBackdropFrame);
-    if (proceduralAnimated || state->ui.clickActive()) {
+    if (proceduralAnimated || state->ui.clickActive() || state->ui.isDragging()) {
         queueAllVisibleSurfaces(state);
     } else if (uiChanged) {
         for (auto& sw : state->surfaces) {
@@ -402,7 +402,7 @@ gboolean onTickTimeout(gpointer userData) {
 void onMotion(GtkEventControllerMotion* ctrl, double x, double y, gpointer userData) {
     auto* sw = static_cast<SurfaceWindow*>(userData);
     sw->app->ui.onPointerMove(static_cast<float>(x), static_cast<float>(y), sw->role);
-    if (sw->app->ui.isDragging() || sw->role == lg::SurfaceRole::Dock || sw->role == lg::SurfaceRole::Widgets || sw->role == lg::SurfaceRole::Popups) {
+    if (sw->glArea) {
         gtk_gl_area_queue_render(sw->glArea);
     }
 }
@@ -549,9 +549,8 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces (non-DesktopEnv modes only;
-    // DesktopEnv uses pure Wayland translucent glass without stale grim screenshots).
-    if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0) {
+    // Capture live desktop BEFORE mapping any mizzle surfaces
+    if (state->backdropMode == 0) {
         refreshDesktopBackdrop(state);
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);
