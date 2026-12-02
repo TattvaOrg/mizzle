@@ -169,7 +169,7 @@ void updateSurfaceInputRegion(SurfaceWindow* sw) {
 }
 
 void syncEnvWindowVisibilityAndZones(AppState* state) {
-    if (state->mode != RunMode::DesktopEnv) return;
+    if (state->mode != RunMode::DesktopEnv || state->capturing) return;
 
     // Mizzle surfaces (menu bar, dock, widgets, popups) stay visible during
     // overview so the user can still access them while windows are tiled.
@@ -327,7 +327,7 @@ void triggerRecapture(AppState* state) {
     for (auto& sw : state->surfaces) {
         if (sw.window) gtk_widget_set_visible(GTK_WIDGET(sw.window), FALSE);
     }
-    g_timeout_add(120, onRecaptureAfterHide, state);
+    g_timeout_add(220, onRecaptureAfterHide, state);
 }
 
 void onRealize(GtkGLArea* area, gpointer userData) {
