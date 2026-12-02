@@ -114,6 +114,8 @@ public:
     void toggleTuner();
     void toggleFinder();
     void toggleWidgetEditMode();
+    void toggleOverview();
+    bool isOverviewActive() const { return showOverview_; }
     void resetWidgetLayout();
 
     std::vector<GlassPanelSpec> collectGlassPanels(SurfaceRole role = SurfaceRole::All) const;
@@ -208,6 +210,7 @@ private:
     bool showFinder_ = false;
     bool showAlert_ = false;
     bool showTuner_ = false;
+    bool showOverview_ = false; // Compositor overview / Mission Control active
 
     // macOS Tahoe Menu Bar dropdowns & dialogs
     bool showAppleMenu_ = false;

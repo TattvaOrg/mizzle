@@ -174,7 +174,7 @@ case "$cmd" in
             tail -n 30 "$LOG_FILE"
         fi
         ;;
-    spotlight|cc|control-center|settings|tuner|apps|finder|widgets|edit-widgets|recapture)
+    spotlight|cc|control-center|settings|tuner|apps|finder|widgets|edit-widgets|overview|recapture)
         bin="$(find_binary)" || { echo "mizzle: binary not found." >&2; exit 1; }
         if ! is_running; then
             start_daemon

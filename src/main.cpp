@@ -94,7 +94,8 @@ void refreshDesktopBackdrop(AppState* state) {
 }
 
 void updateSurfaceInputRegion(SurfaceWindow* sw) {
-    if (!sw || !sw->window || sw->app->mode != RunMode::DesktopEnv) return;
+    if (!sw || !sw->window || !GTK_IS_WIDGET(sw->window) ||
+        sw->app->mode != RunMode::DesktopEnv) return;
     if (sw->role == lg::SurfaceRole::MenuBar) return;
 
     GdkSurface* gdkSurf = gtk_native_get_surface(GTK_NATIVE(sw->window));
@@ -124,6 +125,9 @@ void updateSurfaceInputRegion(SurfaceWindow* sw) {
 
 void syncEnvWindowVisibilityAndZones(AppState* state) {
     if (state->mode != RunMode::DesktopEnv) return;
+
+    // Mizzle surfaces (menu bar, dock, widgets, popups) stay visible during
+    // overview so the user can still access them while windows are tiled.
 
     auto& widWin = state->surfaces[static_cast<int>(lg::SurfaceRole::Widgets)];
     if (widWin.window) {
@@ -292,7 +296,8 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
 
 void queueAllVisibleSurfaces(AppState* state) {
     for (auto& sw : state->surfaces) {
-        if (sw.window && sw.glArea && gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
+        if (sw.window && sw.glArea && GTK_IS_WIDGET(sw.window) &&
+            gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
             gtk_gl_area_queue_render(sw.glArea);
         }
     }
@@ -454,6 +459,7 @@ void handleIpcCommand(AppState* state, const std::string& cmd) {
     else if (cmd == "apps" || cmd == "finder") state->ui.toggleFinder();
     else if (cmd == "widgets") state->ui.toggleWidgets();
     else if (cmd == "edit-widgets") state->ui.toggleWidgetEditMode();
+    else if (cmd == "overview") state->ui.toggleOverview();
     else if (cmd == "recapture") triggerRecapture(state);
     else if (cmd == "quit" || cmd == "stop") {
         for (auto& sw : state->surfaces) {
@@ -664,7 +670,7 @@ void printHelp() {
               << "  --window        Launch in a normal resizable preview window\n"
               << "  --silk-bg       Start with animated Lake Tahoe backdrop\n"
               << "  --demo-bg       Start with animated Optics Lab backdrop\n"
-              << "  --ipc <cmd>     Send command to running Mizzle instance (spotlight, cc, settings, apps, widgets, edit-widgets, recapture, quit)\n"
+              << "  --ipc <cmd>     Send command to running Mizzle instance (spotlight, cc, settings, apps, widgets, edit-widgets, overview, recapture, quit)\n"
               << "  --help          Show this help\n\n"
               << "Hotkeys:\n"
               << "  1/2/3/4         Presets: Clear / Frosted / Smoked / Aqua\n"

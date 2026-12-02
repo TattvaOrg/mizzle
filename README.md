@@ -26,6 +26,10 @@ Mizzle runs as a non-blocking desktop UI layer alongside your existing Wayland c
   - Switchable **`S` / `M` / `L`** size tiers AND direct bottom-right corner drag resizing, persisted in `~/.config/mizzle/config.ini`
 - **Spotlight, Applications Grid, Control Center & Shader Lab** (`mizzle-overlay`):
   - Real `.desktop` app search & category grid, live `wpctl`/`brightnessctl`/`nmcli`/`bluetoothctl`/`playerctl` controls, and live shader + widget sizing controls
+- **Mission Control / Compositor Overview** (`mizzle-overlay` → Control Center):
+  - Click the `⊞` tile in Control Center (before Settings) to trigger the compositor's overview mode — every open window tiles small like macOS Mission Control so you can see and switch between them
+  - Press `Esc` to exit overview and restore Mizzle's UI
+  - Also available via IPC: `mizzle overview` or `liquid-glass-ui --ipc overview`
 
 ## Install / Update / Uninstall
 
@@ -52,6 +56,7 @@ mizzle spotlight     # Toggle Spotlight Search (great for compositor keybinds)
 mizzle settings      # Open Shader & Widget Lab
 mizzle cc            # Toggle Control Center
 mizzle edit-widgets  # Toggle Widget Resize / Edit mode
+mizzle overview      # Toggle Compositor Overview (Mission Control)
 ```
 
 For quick foreground previews:
@@ -70,4 +75,4 @@ For quick foreground previews:
 - `R`: Re-capture live desktop behind the glass
 - `F` / `A` / `W`: Toggle Applications grid / Alert modal / Widgets
 - `T` / `C` / `S`: Toggle Shader Lab / Control Center / Spotlight
-- `Esc` / `Q`: Dismiss popup (or exit in preview mode)
+- `Esc` / `Q`: Dismiss popup (or exit in preview mode); `Esc` also exits Compositor Overview
