@@ -1,10 +1,12 @@
 #include "ui_widgets.hpp"
 
+#include <glib.h>
 #include <pango/pangocairo.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 namespace lg {
@@ -1512,8 +1514,19 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
                         else if (itemIdx == 1) showSpotlight_ = true;
                         else if (itemIdx == 2) toggleWidgetEditMode();
                     } else if (menu == 6) {
-                        if (itemIdx == 0) spawnDetached("niri msg action toggle-overview >/dev/null 2>&1");
-                        else if (itemIdx == 1) spawnDetached("niri msg action focus-window-or-column-right >/dev/null 2>&1");
+                        if (itemIdx == 0) {
+                            GError* spawnErr = nullptr;
+                            if (!g_spawn_command_line_async("niri msg action toggle-overview >/dev/null 2>&1", &spawnErr)) {
+                                if (spawnErr) g_error_free(spawnErr);
+                                system("niri msg action toggle-overview >/dev/null 2>&1 &");
+                            }
+                        } else if (itemIdx == 1) {
+                            GError* spawnErr = nullptr;
+                            if (!g_spawn_command_line_async("niri msg action focus-window-or-column-right >/dev/null 2>&1", &spawnErr)) {
+                                if (spawnErr) g_error_free(spawnErr);
+                                system("niri msg action focus-window-or-column-right >/dev/null 2>&1 &");
+                            }
+                        }
                         else if (itemIdx == 2) showTuner_ = true;
                     } else if (menu == 7) {
                         if (itemIdx == 0) showAlert_ = true;
@@ -1582,6 +1595,8 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
                         markDirty(SurfaceRole::Dock);
                     } else if (i == 3) {
                         showAlert_ = !showAlert_;
+                    } else if (i == 4) {
+                        toggleOverview();
                     } else if (i == 7) {
                         showTuner_ = !showTuner_;
                     }
@@ -1850,6 +1865,18 @@ void LiquidGlassUi::onPointerUp(float x, float y, int button, SurfaceRole role) 
 
 bool LiquidGlassUi::onKeyPressed(uint32_t keyval, uint32_t unicodeChar, bool ctrl) {
     if (keyval == 0xff1b) { // Escape
+        if (showOverview_) {
+            showOverview_ = false;
+            GError* spawnErr = nullptr;
+            if (!g_spawn_command_line_async("niri msg action toggle-overview >/dev/null 2>&1", &spawnErr)) {
+                if (spawnErr) g_error_free(spawnErr);
+                system("niri msg action toggle-overview >/dev/null 2>&1 &");
+            }
+            markDirty(SurfaceRole::Popups);
+            markDirty(SurfaceRole::MenuBar);
+            markDirty(SurfaceRole::Dock);
+            return true;
+        }
         if (activeMenu_ >= 0) {
             activeMenu_ = -1;
             markDirty(SurfaceRole::MenuBar);
@@ -1964,6 +1991,34 @@ void LiquidGlassUi::toggleTuner() {
 void LiquidGlassUi::toggleFinder() {
     showFinder_ = !showFinder_;
     markDirty(SurfaceRole::Popups);
+}
+
+void LiquidGlassUi::toggleOverview() {
+    showOverview_ = !showOverview_;
+    if (showOverview_) {
+        // Dismiss any open mizzle popups so the compositor's tiled windows
+        // are fully visible when overview activates.
+        showControlCenter_ = false;
+        showSpotlight_ = false;
+        showFinder_ = false;
+        showTuner_ = false;
+        showAlert_ = false;
+        activeMenu_ = -1;
+        markDirty(SurfaceRole::Popups);
+        markDirty(SurfaceRole::MenuBar);
+        markDirty(SurfaceRole::Dock);
+    }
+    // Trigger the compositor's overview / Mission Control mode.
+    // Niri is the primary target; other compositors are silently ignored.
+    // Use g_spawn_command_line_async (GTK-safe) instead of fork() to avoid
+    // corrupting GTK's internal state from the main UI thread.
+    GError* spawnErr = nullptr;
+    if (!g_spawn_command_line_async("niri msg action toggle-overview >/dev/null 2>&1", &spawnErr)) {
+        if (spawnErr) g_error_free(spawnErr);
+        // Fallback: use system() if async spawn fails
+        system("niri msg action toggle-overview >/dev/null 2>&1 &");
+    }
+    markDirty(SurfaceRole::Popups); // refresh Control Center button state
 }
 
 void LiquidGlassUi::toggleWidgetEditMode() {
@@ -2598,8 +2653,9 @@ void LiquidGlassUi::drawControlCenter(cairo_t* cr) const {
             cairo_fill(cr);
             cairo_restore(cr);
         } else {
+            bool active = quickCircleState_[i] || (i == 4 && showOverview_);
             drawText(cr, quickLabels[i], qr.x, qr.y, qr.w, "Sans 11", ink.r, ink.g, ink.b,
-                     quickCircleState_[i] ? 0.98 : 0.78, PANGO_ALIGN_CENTER, true, qr.h);
+                     active ? 0.98 : 0.78, PANGO_ALIGN_CENTER, true, qr.h);
         }
     }
 
