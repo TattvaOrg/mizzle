@@ -297,8 +297,8 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
-    int bgStyle = (state->backdropMode == 2) ? 1 : 0;
+    bool useLive = !isEnv && (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    int bgStyle = (isEnv && state->backdropMode == 0) ? 2 : ((state->backdropMode == 2) ? 1 : 0);
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
 
@@ -549,8 +549,9 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces
-    if (state->backdropMode == 0) {
+    // Capture live desktop BEFORE mapping any mizzle surfaces (non-DesktopEnv modes only;
+    // DesktopEnv uses pure Wayland translucent glass without stale grim screenshots).
+    if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0) {
         refreshDesktopBackdrop(state);
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);

@@ -207,16 +207,12 @@ void GlassRenderer::render(int width,
         progBlit_.setInt("uTex", 0);
         progBlit_.setInt("uFlipY", 1);
         drawQuad();
-    } else if (!overlayTransparentMode) {
+    } else {
         progProcedural_.use();
         progProcedural_.setFloat("uTime", timeSec);
         progProcedural_.setVec2("uResolution", static_cast<float>(width), static_cast<float>(height));
         progProcedural_.setInt("uBgStyle", proceduralBgStyle);
         drawQuad();
-    } else {
-        // Desktop Environment translucent mode without static capture: subtle cool ambient base for refraction
-        glClearColor(0.12f, 0.16f, 0.24f, 0.35f);
-        glClear(GL_COLOR_BUFFER_BIT);
     }
 
     // 2. Dual-Kawase blur pyramid
