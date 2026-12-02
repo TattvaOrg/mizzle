@@ -120,6 +120,10 @@ public:
 
     std::vector<GlassPanelSpec> collectGlassPanels(SurfaceRole role = SurfaceRole::All) const;
     std::vector<UiRect> collectInputRects(SurfaceRole role, bool& wantFullScreenCapture) const;
+    bool isSurfaceDirty(SurfaceRole role) const {
+        int idx = static_cast<int>(role);
+        return idx >= 0 && idx < static_cast<int>(surfaces_.size()) && surfaces_[idx].dirty;
+    }
     bool renderUiIfDirty(int& outWidth, int& outHeight, const uint8_t*& outBgra, SurfaceRole role = SurfaceRole::All);
     UiActions consumeActions();
 
@@ -190,7 +194,7 @@ private:
 
     GlassPreset preset_ = GlassPreset::Clear;
     DockIconStyle dockStyle_ = DockIconStyle::Default;
-    bool dockAutoHide_ = false;
+    bool dockAutoHide_ = true;
     float dockHideProgress_ = 0.0f; // 0=visible, 1=hidden
     bool dockPointerInside_ = false;
     float dockPointerX_ = -1000.0f;
@@ -326,6 +330,8 @@ private:
     UiRect tunerRect() const;
     UiRect sliderRectInTuner(int index) const;
 
+    int dockViewW() const;
+    int dockViewH() const;
     int dockItemCount() const;
     UiRect dockRectFor(int viewW, int viewH) const;
     UiRect dockIconRectFor(int viewW, int viewH, int index) const;

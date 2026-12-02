@@ -1084,15 +1084,49 @@ UiRect LiquidGlassUi::sliderRectInTuner(int index) const {
     return {t.x + 16.0f, t.y + 54.0f + index * 35.0f, t.w - 32.0f, 24.0f};
 }
 
+namespace {
+
+void dockMetrics(int viewW, int itemCount, float& baseIcon, float& gap, float& padX, float& sepSpace) {
+    baseIcon = 40.0f;
+    gap = 9.0f;
+    padX = 12.0f;
+    sepSpace = 12.0f;
+    float maxDockW = std::max(280.0f, static_cast<float>(viewW) - 32.0f);
+    float naturalUnscaled = padX * 2.0f +
+                            static_cast<float>(itemCount) * baseIcon +
+                            static_cast<float>(std::max(0, itemCount - 1)) * gap +
+                            sepSpace;
+    if (naturalUnscaled > maxDockW) {
+        float scale = maxDockW / naturalUnscaled;
+        baseIcon *= scale;
+        gap *= scale;
+        padX *= scale;
+        sepSpace *= scale;
+    }
+}
+
+} // namespace
+
+int LiquidGlassUi::dockViewW() const {
+    if (!envMode_) return width_;
+    int w = surfaces_[static_cast<int>(SurfaceRole::Dock)].viewW;
+    return (w > 0) ? w : kDockWindowWidth;
+}
+
+int LiquidGlassUi::dockViewH() const {
+    if (!envMode_) return height_;
+    int h = surfaces_[static_cast<int>(SurfaceRole::Dock)].viewH;
+    return (h > 0) ? h : kDockWindowHeight;
+}
+
 UiRect LiquidGlassUi::dockRectFor(int viewW, int viewH) const {
-    float baseIcon = 40.0f;
-    float gap = 9.0f;
-    float padX = 12.0f;
+    float baseIcon = 0.0f, gap = 0.0f, padX = 0.0f, sepSpace = 0.0f;
+    dockMetrics(viewW, kDockItemCount, baseIcon, gap, padX, sepSpace);
     float extraWidth = 0.0f;
     for (int i = 0; i < kDockItemCount; ++i) {
         extraWidth += (dockIconScale_[i] - 1.0f) * baseIcon;
     }
-    float totalW = padX * 2.0f + kDockItemCount * baseIcon + (kDockItemCount - 1) * gap + 12.0f + extraWidth;
+    float totalW = padX * 2.0f + kDockItemCount * baseIcon + (kDockItemCount - 1) * gap + sepSpace + extraWidth;
     float h = 56.0f;
     float x = (static_cast<float>(viewW) - totalW) * 0.5f;
     float hideSlide = dockAutoHide_ ? (dockHideProgress_ * 62.0f) : 0.0f;
@@ -1102,12 +1136,12 @@ UiRect LiquidGlassUi::dockRectFor(int viewW, int viewH) const {
 
 UiRect LiquidGlassUi::dockIconRectFor(int viewW, int viewH, int index) const {
     UiRect dk = dockRectFor(viewW, viewH);
-    float baseIcon = 40.0f;
-    float gap = 9.0f;
-    float cursorX = dk.x + 12.0f;
+    float baseIcon = 0.0f, gap = 0.0f, padX = 0.0f, sepSpace = 0.0f;
+    dockMetrics(viewW, kDockItemCount, baseIcon, gap, padX, sepSpace);
+    float cursorX = dk.x + padX;
     for (int i = 0; i < index; ++i) {
         cursorX += baseIcon * dockIconScale_[i] + gap;
-        if (i == kDockItemCount - 2) cursorX += 12.0f;
+        if (i == kDockItemCount - 2) cursorX += sepSpace;
     }
     float pressScale = (pressedDockIdx_ == index) ? 0.88f : 1.0f;
     float size = baseIcon * dockIconScale_[index] * pressScale;
@@ -1152,6 +1186,7 @@ bool LiquidGlassUi::tick(float dtSec, float timeSec) {
         clickAgeSec_ += dtSec;
         if (clickAgeSec_ >= 0.35f) {
             clickActive_ = false;
+            markDirty(clickSurface_);
         }
         changed = true;
     }
@@ -1167,11 +1202,11 @@ bool LiquidGlassUi::tick(float dtSec, float timeSec) {
     }
 
     // Smooth macOS Dock hover magnification spring
-    int dockW = envMode_ ? kDockWindowWidth : width_;
-    int dockH = envMode_ ? kDockWindowHeight : height_;
+    int dockW = dockViewW();
+    int dockH = dockViewH();
     UiRect dk = dockRectFor(dockW, dockH);
     bool hoveringDockArea = dockPointerInside_ &&
-                            dockPointerY_ >= dk.y - 16.0f &&
+                            dockPointerY_ >= dk.y - 24.0f &&
                             dockPointerY_ <= static_cast<float>(dockH) &&
                             dockPointerX_ >= dk.x - 16.0f &&
                             dockPointerX_ <= dk.x + dk.w + 16.0f;
@@ -1367,9 +1402,12 @@ void LiquidGlassUi::onPointerDown(float x, float y, int button, SurfaceRole role
 
     // 1. Dock surface clicks
     if (role == SurfaceRole::Dock || role == SurfaceRole::All) {
-        int dw = (role == SurfaceRole::Dock) ? kDockWindowWidth : width_;
-        int dh = (role == SurfaceRole::Dock) ? kDockWindowHeight : height_;
-        if (dockRectFor(dw, dh).contains(x, y)) {
+        int dw = dockViewW();
+        int dh = dockViewH();
+        UiRect dk = dockRectFor(dw, dh);
+        bool inDockOrIcon = dk.contains(x, y) ||
+                            (hoveredDockIdx_ >= 0 && dockIconRectFor(dw, dh, hoveredDockIdx_).contains(x, y));
+        if (inDockOrIcon) {
             for (int i = 0; i < kDockItemCount; ++i) {
                 if (dockIconRectFor(dw, dh, i).contains(x, y)) {
                     pressedDockIdx_ = i;
@@ -2180,14 +2218,19 @@ std::vector<UiRect> LiquidGlassUi::collectInputRects(SurfaceRole role, bool& wan
         rects.push_back(menuBarRect(s.viewW));
     } else if (role == SurfaceRole::Dock) {
         const auto& s = surfaces_[static_cast<int>(SurfaceRole::Dock)];
+        UiRect dk = dockRectFor(s.viewW, s.viewH);
         if (dockAutoHide_ && dockHideProgress_ > 0.7f) {
-            rects.push_back({0.0f, static_cast<float>(s.viewH) - 8.0f, static_cast<float>(s.viewW), 8.0f});
+            float tx = std::max(0.0f, dk.x - 16.0f);
+            float tw = std::min(static_cast<float>(s.viewW) - tx, dk.w + 32.0f);
+            rects.push_back({tx, static_cast<float>(s.viewH) - 8.0f, tw, 8.0f});
         } else {
-            UiRect dk = dockRectFor(s.viewW, s.viewH);
-            // Keep the dock input region tightly bound to the dock itself so it
-            // does not capture input over the desktop area around the dock,
-            // which would block clicking / opening windows underneath.
-            rects.push_back({dk.x - 4.0f, dk.y - 4.0f, dk.w + 8.0f, dk.h + 8.0f});
+            // Cover the dock pill, bottom edge, and upward magnification/bounce zone
+            // so moving onto magnified icons never fires spurious leave events.
+            float rx = std::max(0.0f, dk.x - 8.0f);
+            float ry = std::max(0.0f, dk.y - 24.0f);
+            float rw = std::min(static_cast<float>(s.viewW) - rx, dk.w + 16.0f);
+            float rh = static_cast<float>(s.viewH) - ry;
+            rects.push_back({rx, ry, rw, rh});
         }
     } else if (role == SurfaceRole::Widgets) {
         if (showWidgets_) {
