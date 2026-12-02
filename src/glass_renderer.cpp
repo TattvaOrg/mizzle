@@ -197,74 +197,66 @@ void GlassRenderer::render(int width,
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
 
-    GLuint blurredTex = backdropTarget_.tex;
-    const bool needBackdropBlur = !overlayTransparentMode || (useLiveBackdrop && hasDesktopTex_);
-    if (needBackdropBlur) {
-        // 1. Render or copy backdrop into backdropTarget_ (bottom-up GL orientation)
-        glBindFramebuffer(GL_FRAMEBUFFER, backdropTarget_.fbo);
-        glViewport(0, 0, backdropTarget_.w, backdropTarget_.h);
-        if (useLiveBackdrop && hasDesktopTex_) {
-            progBlit_.use();
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, desktopTex_);
-            progBlit_.setInt("uTex", 0);
-            progBlit_.setInt("uFlipY", 1);
-            drawQuad();
-        } else {
-            progProcedural_.use();
-            progProcedural_.setFloat("uTime", timeSec);
-            progProcedural_.setVec2("uResolution", static_cast<float>(width), static_cast<float>(height));
-            progProcedural_.setInt("uBgStyle", proceduralBgStyle);
-            drawQuad();
-        }
-
-        // 2. Dual-Kawase blur pyramid
-        GLuint prevTex = backdropTarget_.tex;
-        int prevW = backdropTarget_.w;
-        int prevH = backdropTarget_.h;
-
-        progDown_.use();
-        progDown_.setInt("uTex", 0);
-        for (int i = 0; i < kPyramidLevels; ++i) {
-            const auto& dst = downTargets_[i];
-            glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
-            glViewport(0, 0, dst.w, dst.h);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, prevTex);
-            progDown_.setVec2("uHalfPixel",
-                              (0.5f * material.blurScale) / static_cast<float>(prevW),
-                              (0.5f * material.blurScale) / static_cast<float>(prevH));
-            drawQuad();
-            prevTex = dst.tex;
-            prevW = dst.w;
-            prevH = dst.h;
-        }
-
-        progUp_.use();
-        progUp_.setInt("uTex", 0);
-        for (int i = 0; i < kPyramidLevels; ++i) {
-            const auto& dst = upTargets_[i];
-            glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
-            glViewport(0, 0, dst.w, dst.h);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, prevTex);
-            progUp_.setVec2("uHalfPixel",
-                            (0.5f * material.blurScale) / static_cast<float>(prevW),
-                            (0.5f * material.blurScale) / static_cast<float>(prevH));
-            drawQuad();
-            prevTex = dst.tex;
-            prevW = dst.w;
-            prevH = dst.h;
-        }
-
-        blurredTex = upTargets_[kPyramidLevels - 1].tex;
+    // 1. Render or copy backdrop into backdropTarget_ (bottom-up GL orientation)
+    glBindFramebuffer(GL_FRAMEBUFFER, backdropTarget_.fbo);
+    glViewport(0, 0, backdropTarget_.w, backdropTarget_.h);
+    if (useLiveBackdrop && hasDesktopTex_) {
+        progBlit_.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, desktopTex_);
+        progBlit_.setInt("uTex", 0);
+        progBlit_.setInt("uFlipY", 1);
+        drawQuad();
     } else {
-        // Pure translucent mode over live Wayland compositor: clear ambient base once without running blur passes
-        glBindFramebuffer(GL_FRAMEBUFFER, backdropTarget_.fbo);
-        glViewport(0, 0, backdropTarget_.w, backdropTarget_.h);
-        glClearColor(0.16f, 0.20f, 0.28f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        // Always provide a rich luminous optical field for refraction, dispersion, and rim caustics
+        // even when overlayTransparentMode composites translucent panels over the live Wayland desktop.
+        progProcedural_.use();
+        progProcedural_.setFloat("uTime", timeSec);
+        progProcedural_.setVec2("uResolution", static_cast<float>(width), static_cast<float>(height));
+        progProcedural_.setInt("uBgStyle", proceduralBgStyle);
+        drawQuad();
     }
+
+    // 2. Dual-Kawase blur pyramid
+    GLuint prevTex = backdropTarget_.tex;
+    int prevW = backdropTarget_.w;
+    int prevH = backdropTarget_.h;
+
+    progDown_.use();
+    progDown_.setInt("uTex", 0);
+    for (int i = 0; i < kPyramidLevels; ++i) {
+        const auto& dst = downTargets_[i];
+        glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
+        glViewport(0, 0, dst.w, dst.h);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, prevTex);
+        progDown_.setVec2("uHalfPixel",
+                          (0.5f * material.blurScale) / static_cast<float>(prevW),
+                          (0.5f * material.blurScale) / static_cast<float>(prevH));
+        drawQuad();
+        prevTex = dst.tex;
+        prevW = dst.w;
+        prevH = dst.h;
+    }
+
+    progUp_.use();
+    progUp_.setInt("uTex", 0);
+    for (int i = 0; i < kPyramidLevels; ++i) {
+        const auto& dst = upTargets_[i];
+        glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
+        glViewport(0, 0, dst.w, dst.h);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, prevTex);
+        progUp_.setVec2("uHalfPixel",
+                        (0.5f * material.blurScale) / static_cast<float>(prevW),
+                        (0.5f * material.blurScale) / static_cast<float>(prevH));
+        drawQuad();
+        prevTex = dst.tex;
+        prevW = dst.w;
+        prevH = dst.h;
+    }
+
+    const GLuint blurredTex = upTargets_[kPyramidLevels - 1].tex;
 
     // 3. Final composite to GTK's framebuffer
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(gtkFbo));
