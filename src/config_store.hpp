@@ -7,7 +7,7 @@ namespace lg {
 struct MizzleConfig {
     int preset = 0;      // 0..3
     int dockStyle = 0;   // 0..3
-    bool dockAutoHide = false;
+    bool dockAutoHide = true;
     int backdropMode = 0; // 0=Live, 1=Lake Tahoe, 2=Optics Lab
     bool showWidgets = true;
 

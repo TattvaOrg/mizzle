@@ -39,6 +39,9 @@ struct SurfaceWindow {
     lg::GlassRenderer renderer;
     bool glReady = false;
     bool pendingFrameUpload = false;
+    bool hasInputRegion = false;
+    bool lastFullCapture = false;
+    std::vector<cairo_rectangle_int_t> lastInputRects;
     AppState* app = nullptr;
 };
 
@@ -104,23 +107,49 @@ void updateSurfaceInputRegion(SurfaceWindow* sw) {
     bool fullCapture = false;
     auto rects = sw->app->ui.collectInputRects(sw->role, fullCapture);
     if (fullCapture) {
-        gdk_surface_set_input_region(gdkSurf, nullptr);
+        if (!sw->hasInputRegion || !sw->lastFullCapture) {
+            gdk_surface_set_input_region(gdkSurf, nullptr);
+            sw->hasInputRegion = true;
+            sw->lastFullCapture = true;
+            sw->lastInputRects.clear();
+        }
         return;
     }
 
-    cairo_region_t* region = cairo_region_create();
+    std::vector<cairo_rectangle_int_t> nextRects;
+    nextRects.reserve(rects.size());
     for (const auto& r : rects) {
         if (r.w <= 0.0f || r.h <= 0.0f) continue;
-        cairo_rectangle_int_t cr{
+        nextRects.push_back({
             static_cast<int>(std::floor(r.x)),
             static_cast<int>(std::floor(r.y)),
             static_cast<int>(std::ceil(r.w)),
             static_cast<int>(std::ceil(r.h)),
-        };
+        });
+    }
+
+    bool same = sw->hasInputRegion && !sw->lastFullCapture && sw->lastInputRects.size() == nextRects.size();
+    if (same) {
+        for (size_t i = 0; i < nextRects.size(); ++i) {
+            const auto& a = sw->lastInputRects[i];
+            const auto& b = nextRects[i];
+            if (a.x != b.x || a.y != b.y || a.width != b.width || a.height != b.height) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (same) return;
+
+    cairo_region_t* region = cairo_region_create();
+    for (const auto& cr : nextRects) {
         cairo_region_union_rectangle(region, &cr);
     }
     gdk_surface_set_input_region(gdkSurf, region);
     cairo_region_destroy(region);
+    sw->hasInputRegion = true;
+    sw->lastFullCapture = false;
+    sw->lastInputRects = std::move(nextRects);
 }
 
 void syncEnvWindowVisibilityAndZones(AppState* state) {
@@ -268,7 +297,7 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    bool useLive = !isEnv && (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
     int bgStyle = (state->backdropMode == 2) ? 1 : 0;
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
@@ -318,17 +347,6 @@ gboolean onTickTimeout(gpointer userData) {
 
     state->ui.setTelemetry(state->monitor.snapshot());
 
-    // Keep the live desktop backdrop current so the transparent glass widgets
-    // and panels render the present desktop instead of a stale previous-workspace
-    // render (e.g. an old terminal window). Re-capture periodically in live mode.
-    if (state->mode == RunMode::DesktopEnv && state->backdropMode == 0) {
-        auto nowRefresh = std::chrono::steady_clock::now();
-        if (std::chrono::duration<float>(nowRefresh - state->lastBackdropRefresh).count() > 10.0f) {
-            state->lastBackdropRefresh = nowRefresh;
-            refreshDesktopBackdrop(state);
-        }
-    }
-
     float timeSec = std::chrono::duration<float>(now - state->startTime).count();
     bool uiChanged = state->ui.tick(dt, timeSec);
 
@@ -355,7 +373,7 @@ gboolean onTickTimeout(gpointer userData) {
     }
     if (actions.requestToggleBackdropMode) {
         state->backdropMode = (state->backdropMode + 1) % 3;
-        if (state->backdropMode == 0 && !state->hasBackdropFrame) {
+        if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0 && !state->hasBackdropFrame) {
             refreshDesktopBackdrop(state);
         }
         state->ui.setBackdropModeLabel(state->backdropMode, state->hasBackdropFrame);
@@ -367,8 +385,16 @@ gboolean onTickTimeout(gpointer userData) {
 
     bool proceduralAnimated = (state->backdropMode != 0) ||
                               (state->mode != RunMode::DesktopEnv && !state->hasBackdropFrame);
-    if (uiChanged || proceduralAnimated) {
+    if (proceduralAnimated || state->ui.clickActive()) {
         queueAllVisibleSurfaces(state);
+    } else if (uiChanged) {
+        for (auto& sw : state->surfaces) {
+            if (sw.window && sw.glArea && GTK_IS_WIDGET(sw.window) &&
+                gtk_widget_get_visible(GTK_WIDGET(sw.window)) &&
+                state->ui.isSurfaceDirty(sw.role)) {
+                gtk_gl_area_queue_render(sw.glArea);
+            }
+        }
     }
     return G_SOURCE_CONTINUE;
 }
@@ -523,8 +549,9 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces
-    if (state->backdropMode == 0) {
+    // Capture live desktop BEFORE mapping any mizzle surfaces (non-DesktopEnv modes only;
+    // DesktopEnv uses pure Wayland translucent glass without stale grim screenshots).
+    if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0) {
         refreshDesktopBackdrop(state);
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);
@@ -574,10 +601,12 @@ void onActivate(GtkApplication* app, gpointer userData) {
         gtk_layer_set_namespace(dock.window, "mizzle-dock");
         gtk_layer_set_layer(dock.window, GTK_LAYER_SHELL_LAYER_TOP);
         gtk_layer_set_anchor(dock.window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+        gtk_layer_set_anchor(dock.window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+        gtk_layer_set_anchor(dock.window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
         state->lastDockAutoHide = state->ui.dockAutoHide();
         gtk_layer_set_exclusive_zone(dock.window, state->lastDockAutoHide ? 0 : 62);
         gtk_layer_set_keyboard_mode(dock.window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
-        gtk_window_set_default_size(dock.window, lg::LiquidGlassUi::kDockWindowWidth, lg::LiquidGlassUi::kDockWindowHeight);
+        gtk_window_set_default_size(dock.window, 0, lg::LiquidGlassUi::kDockWindowHeight);
         gtk_window_present(dock.window);
 
         // 3. Desktop Widgets (BOTTOM layer, input region restricted to widget rects)
