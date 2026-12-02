@@ -186,9 +186,7 @@ void main() {
     float baseTranslucent = (uCustomOpacity >= 0.0)
         ? uCustomOpacity
         : clamp(0.28 + uFrost * 0.36 + uTintColor.a * 0.65 + rimCurve * 0.30 + razorRim * 0.45, 0.24, 0.90);
-    float bodyAlpha = mix(1.0, baseTranslucent, clamp(uTranslucentGlass, 0.0, 1.0));
-    float specularBoost = clamp(rimAlpha * 1.15 + innerKiss * 0.22 * diagShine, 0.0, 0.92) * clamp(uTranslucentGlass, 0.0, 1.0);
-    float panelAlpha = max(bodyAlpha, specularBoost);
+    float panelAlpha = mix(1.0, baseTranslucent, clamp(uTranslucentGlass, 0.0, 1.0));
 
     vec3 clampedGlass = clamp(glassColor, 0.0, 1.0) * panelAlpha;
     vec3 outRgb = mix(vec3(0.0), clampedGlass, bodyMask);
