@@ -5,9 +5,9 @@ Wayland-native **macOS Tahoe Liquid Glass Desktop Environment UI** (`gtk4`, `gtk
 Mizzle runs as a non-blocking desktop UI layer alongside your existing Wayland compositor (such as `niri`, `hyprland`, or `sway`) using independent layer-shell surfaces—without acting as a window manager or blocking your windows.
 
 >[!IMPORTANT]
-> Once the rendering method changes, that all glichi ui looks will be fixed.
+> Once the rendering method changes, that all blinks during using time will be fixed.
+<img width="1365" height="764" alt="mizzle-overview" src="https://github.com/user-attachments/assets/6b2e5b41-6c3b-4ad9-a26d-3037514f1a0c" />
 
-<img width="1365" height="766" alt="mizzle" src="https://github.com/user-attachments/assets/04c6d973-4d50-4438-b3e9-9b838cad2651" />
 
 ## Features
 
