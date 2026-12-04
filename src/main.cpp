@@ -11,11 +11,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <poll.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -69,8 +71,19 @@ struct AppState {
     std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastBackdropRefresh = std::chrono::steady_clock::now();
 
+    std::atomic<bool> watcherRunning{false};
+    std::atomic<bool> recapturePending{false};
+    std::atomic<int64_t> lastWorkspaceEventMs{0};
+    int64_t lastRecaptureDoneMs = 0;
+    std::thread watcherThread;
     std::thread captureThread;
 };
+
+int64_t steadyNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 
 std::string resolveIpcSocketPath() {
     if (const char* xdg = std::getenv("XDG_RUNTIME_DIR")) {
@@ -221,41 +234,74 @@ gboolean onAsyncCaptureComplete(gpointer data) {
         state->ui.setBackdropModeLabel(state->backdropMode, true);
     }
     for (auto& sw : state->surfaces) {
-        if (!sw.window) continue;
-        if (state->mode == RunMode::DesktopEnv) {
-            if (sw.role == lg::SurfaceRole::Widgets && !state->ui.showWidgets()) continue;
-            if (sw.role == lg::SurfaceRole::Popups && !state->ui.hasAnyPopupVisible()) continue;
+        if (!sw.window || !GTK_IS_WIDGET(sw.window) ||
+            !gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
+            continue;
         }
-        gtk_widget_set_visible(GTK_WIDGET(sw.window), TRUE);
         if (sw.glArea) gtk_gl_area_queue_render(sw.glArea);
     }
+    state->lastRecaptureDoneMs = steadyNowMs();
     state->capturing = false;
     delete res;
     return G_SOURCE_REMOVE;
 }
 
-gboolean onRecaptureAfterHide(gpointer data) {
-    auto* state = static_cast<AppState*>(data);
-    if (state->captureThread.joinable()) state->captureThread.join();
-    state->captureThread = std::thread([state]() {
-        auto* res = new AsyncCaptureResult();
-        res->state = state;
-        res->ok = lg::captureLiveDesktop(res->frame, res->err);
-        g_idle_add(onAsyncCaptureComplete, res);
-    });
-    return G_SOURCE_REMOVE;
-}
+void startNiriWorkspaceWatcher(AppState* state) {
+    const char* sockEnv = std::getenv("NIRI_SOCKET");
+    if (!sockEnv || !*sockEnv) return;
+    std::string sockPath(sockEnv);
+    state->watcherRunning.store(true);
+    state->watcherThread = std::thread([state, sockPath]() {
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        if (sockPath.size() >= sizeof(addr.sun_path)) {
+            close(fd);
+            return;
+        }
+        std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
+        if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            close(fd);
+            return;
+        }
+        const char* req = "\"EventStream\"\n";
+        ssize_t sent = write(fd, req, std::strlen(req));
+        if (sent <= 0) {
+            close(fd);
+            return;
+        }
 
-void queueAllVisibleSurfaces(AppState* state);
+        std::string buf;
+        char chunk[4096];
+        pollfd pfd{fd, POLLIN, 0};
+        while (state->watcherRunning.load()) {
+            int pr = poll(&pfd, 1, 250);
+            if (pr < 0) break;
+            if (pr == 0) continue;
+            ssize_t n = read(fd, chunk, sizeof(chunk));
+            if (n <= 0) break;
+            buf.append(chunk, static_cast<size_t>(n));
+            size_t nl = 0;
+            while ((nl = buf.find('\n')) != std::string::npos) {
+                std::string line = buf.substr(0, nl);
+                buf.erase(0, nl + 1);
+                if (line.find("\"WorkspaceActivated\"") != std::string::npos ||
+                    line.find("\"WindowClosed\"") != std::string::npos ||
+                    line.find("\"WindowOpenedOrChanged\"") != std::string::npos ||
+                    line.find("\"OverviewOpenedOrClosed\"") != std::string::npos) {
+                    state->lastWorkspaceEventMs.store(steadyNowMs());
+                    state->recapturePending.store(true);
+                }
+            }
+        }
+        close(fd);
+    });
+}
 
 void triggerRecapture(AppState* state) {
     if (state->capturing) return;
     state->backdropMode = 0;
-    if (state->mode == RunMode::DesktopEnv) {
-        state->ui.setBackdropModeLabel(state->backdropMode, false);
-        queueAllVisibleSurfaces(state);
-        return;
-    }
     if (state->mode == RunMode::WindowDemo) {
         refreshDesktopBackdrop(state);
         for (auto& sw : state->surfaces) {
@@ -264,10 +310,13 @@ void triggerRecapture(AppState* state) {
         return;
     }
     state->capturing = true;
-    for (auto& sw : state->surfaces) {
-        if (sw.window) gtk_widget_set_visible(GTK_WIDGET(sw.window), FALSE);
-    }
-    g_timeout_add(220, onRecaptureAfterHide, state);
+    if (state->captureThread.joinable()) state->captureThread.join();
+    state->captureThread = std::thread([state]() {
+        auto* res = new AsyncCaptureResult();
+        res->state = state;
+        res->ok = lg::captureLiveDesktop(res->frame, res->err);
+        g_idle_add(onAsyncCaptureComplete, res);
+    });
 }
 
 void onRealize(GtkGLArea* area, gpointer userData) {
@@ -335,8 +384,8 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = !isEnv && (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
-    int bgStyle = (isEnv && state->backdropMode == 0) ? 2 : ((state->backdropMode == 2) ? 1 : 0);
+    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    int bgStyle = (state->backdropMode == 2) ? 1 : 0;
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
 
@@ -385,6 +434,18 @@ gboolean onTickTimeout(gpointer userData) {
 
     state->ui.setTelemetry(state->monitor.snapshot());
 
+    if (state->mode == RunMode::DesktopEnv &&
+        state->backdropMode == 0 &&
+        !state->capturing &&
+        state->recapturePending.load()) {
+        int64_t nowMs = steadyNowMs();
+        if ((nowMs - state->lastWorkspaceEventMs.load()) >= 250 &&
+            (nowMs - state->lastRecaptureDoneMs) >= 1200) {
+            state->recapturePending.store(false);
+            triggerRecapture(state);
+        }
+    }
+
     float timeSec = std::chrono::duration<float>(now - state->startTime).count();
     bool uiChanged = state->ui.tick(dt, timeSec);
 
@@ -411,10 +472,10 @@ gboolean onTickTimeout(gpointer userData) {
     }
     if (actions.requestToggleBackdropMode) {
         state->backdropMode = (state->backdropMode + 1) % 3;
-        if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0 && !state->hasBackdropFrame) {
+        if (state->backdropMode == 0 && !state->hasBackdropFrame) {
             refreshDesktopBackdrop(state);
         }
-        state->ui.setBackdropModeLabel(state->backdropMode, state->mode != RunMode::DesktopEnv && state->hasBackdropFrame);
+        state->ui.setBackdropModeLabel(state->backdropMode, state->hasBackdropFrame);
         saveCurrentConfig(state);
         uiChanged = true;
     }
@@ -592,9 +653,8 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces (non-DesktopEnv modes only;
-    // DesktopEnv uses live Wayland compositor translucency without stale grim screenshots).
-    if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0) {
+    // Capture live desktop BEFORE mapping any mizzle surfaces
+    if (state->backdropMode == 0) {
         refreshDesktopBackdrop(state);
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);
@@ -689,6 +749,7 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
 
         startIpcServer(state);
+        startNiriWorkspaceWatcher(state);
     } else {
         auto& full = state->surfaces[static_cast<int>(lg::SurfaceRole::All)];
         full.role = lg::SurfaceRole::All;
@@ -808,6 +869,8 @@ int main(int argc, char** argv) {
     int fakeArgc = 1;
     int status = g_application_run(G_APPLICATION(app), fakeArgc, argv);
 
+    state.watcherRunning.store(false);
+    if (state.watcherThread.joinable()) state.watcherThread.join();
     if (state.captureThread.joinable()) state.captureThread.join();
     state.monitor.stop();
     if (state.ipcSourceId != 0) g_source_remove(state.ipcSourceId);
