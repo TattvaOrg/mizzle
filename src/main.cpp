@@ -246,9 +246,16 @@ gboolean onRecaptureAfterHide(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+void queueAllVisibleSurfaces(AppState* state);
+
 void triggerRecapture(AppState* state) {
     if (state->capturing) return;
     state->backdropMode = 0;
+    if (state->mode == RunMode::DesktopEnv) {
+        state->ui.setBackdropModeLabel(state->backdropMode, false);
+        queueAllVisibleSurfaces(state);
+        return;
+    }
     if (state->mode == RunMode::WindowDemo) {
         refreshDesktopBackdrop(state);
         for (auto& sw : state->surfaces) {
@@ -328,8 +335,8 @@ gboolean onRender(GtkGLArea* area, GdkGLContext* context, gpointer userData) {
     }
 
     bool isEnv = (state->mode == RunMode::DesktopEnv);
-    bool useLive = (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
-    int bgStyle = (state->backdropMode == 2) ? 1 : 0;
+    bool useLive = !isEnv && (state->backdropMode == 0) && sw->renderer.hasBackdropFrame();
+    int bgStyle = (isEnv && state->backdropMode == 0) ? 2 : ((state->backdropMode == 2) ? 1 : 0);
     bool transparentOutsidePanels = isEnv || (state->mode == RunMode::OverlayDemo && useLive);
     bool translucentGlass = isEnv && (state->backdropMode == 0);
 
@@ -404,10 +411,10 @@ gboolean onTickTimeout(gpointer userData) {
     }
     if (actions.requestToggleBackdropMode) {
         state->backdropMode = (state->backdropMode + 1) % 3;
-        if (state->backdropMode == 0 && !state->hasBackdropFrame) {
+        if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0 && !state->hasBackdropFrame) {
             refreshDesktopBackdrop(state);
         }
-        state->ui.setBackdropModeLabel(state->backdropMode, state->hasBackdropFrame);
+        state->ui.setBackdropModeLabel(state->backdropMode, state->mode != RunMode::DesktopEnv && state->hasBackdropFrame);
         saveCurrentConfig(state);
         uiChanged = true;
     }
@@ -585,8 +592,9 @@ void onActivate(GtkApplication* app, gpointer userData) {
         }
     }
 
-    // Capture live desktop BEFORE mapping any mizzle surfaces
-    if (state->backdropMode == 0) {
+    // Capture live desktop BEFORE mapping any mizzle surfaces (non-DesktopEnv modes only;
+    // DesktopEnv uses live Wayland compositor translucency without stale grim screenshots).
+    if (state->mode != RunMode::DesktopEnv && state->backdropMode == 0) {
         refreshDesktopBackdrop(state);
     } else {
         state->ui.setBackdropModeLabel(state->backdropMode, false);

@@ -41,6 +41,18 @@ void main() {
     vec2 ap = vec2((p.x - 0.5) * aspect, p.y - 0.5);
     float t = uTime * 0.22;
 
+    if (uBgStyle == 2) {
+        // Neutral luminous white-silver glass lightfield for DesktopEnv translucent mode:
+        // Keeps liquid_glass.frag's Apple Liquid Glass shine, rim caustics, and dispersion
+        // without tinting the UI or baking a stale grim screenshot behind the glass.
+        float vGrad = mix(0.76, 0.90, smoothstep(0.0, 1.0, p.y));
+        float diag = sin((p.x * 1.1 + p.y * 0.9) * 3.14159 + t * 0.20) * 0.5 + 0.5;
+        float sheen = pow(diag, 2.0) * 0.10;
+        vec3 col = vec3(vGrad + sheen) * vec3(0.97, 0.985, 1.0);
+        fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        return;
+    }
+
     if (uBgStyle == 1) {
         // Optics Lab: diagonal architectural stripes + drifting orbs + bottom prism band
         float diag = (p.x * aspect + p.y) * 9.5 + sin(t * 0.6) * 0.15;
