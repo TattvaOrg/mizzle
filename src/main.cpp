@@ -201,6 +201,9 @@ void syncEnvWindowVisibilityAndZones(AppState* state) {
             gtk_widget_set_visible(GTK_WIDGET(popWin.window), showPop ? TRUE : FALSE);
             if (showPop && popWin.glArea) {
                 gtk_widget_grab_focus(GTK_WIDGET(popWin.glArea));
+            } else if (!showPop && state->backdropMode == 0) {
+                state->lastWorkspaceEventMs.store(steadyNowMs());
+                state->recapturePending.store(true);
             }
         }
         if (showPop) {
@@ -287,8 +290,11 @@ void startNiriWorkspaceWatcher(AppState* state) {
                 std::string line = buf.substr(0, nl);
                 buf.erase(0, nl + 1);
                 if (line.find("\"WorkspaceActivated\"") != std::string::npos ||
+                    line.find("\"WorkspacesChanged\"") != std::string::npos ||
                     line.find("\"WindowClosed\"") != std::string::npos ||
                     line.find("\"WindowOpenedOrChanged\"") != std::string::npos ||
+                    line.find("\"WindowFocusChanged\"") != std::string::npos ||
+                    line.find("\"WindowLayoutsChanged\"") != std::string::npos ||
                     line.find("\"OverviewOpenedOrClosed\"") != std::string::npos) {
                     state->lastWorkspaceEventMs.store(steadyNowMs());
                     state->recapturePending.store(true);
@@ -437,10 +443,11 @@ gboolean onTickTimeout(gpointer userData) {
     if (state->mode == RunMode::DesktopEnv &&
         state->backdropMode == 0 &&
         !state->capturing &&
+        !state->ui.hasAnyPopupVisible() &&
         state->recapturePending.load()) {
         int64_t nowMs = steadyNowMs();
-        if ((nowMs - state->lastWorkspaceEventMs.load()) >= 250 &&
-            (nowMs - state->lastRecaptureDoneMs) >= 1200) {
+        if ((nowMs - state->lastWorkspaceEventMs.load()) >= 300 &&
+            (nowMs - state->lastRecaptureDoneMs) >= 600) {
             state->recapturePending.store(false);
             triggerRecapture(state);
         }
@@ -472,8 +479,8 @@ gboolean onTickTimeout(gpointer userData) {
     }
     if (actions.requestToggleBackdropMode) {
         state->backdropMode = (state->backdropMode + 1) % 3;
-        if (state->backdropMode == 0 && !state->hasBackdropFrame) {
-            refreshDesktopBackdrop(state);
+        if (state->backdropMode == 0) {
+            triggerRecapture(state);
         }
         state->ui.setBackdropModeLabel(state->backdropMode, state->hasBackdropFrame);
         saveCurrentConfig(state);
