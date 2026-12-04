@@ -201,6 +201,9 @@ void syncEnvWindowVisibilityAndZones(AppState* state) {
             gtk_widget_set_visible(GTK_WIDGET(popWin.window), showPop ? TRUE : FALSE);
             if (showPop && popWin.glArea) {
                 gtk_widget_grab_focus(GTK_WIDGET(popWin.glArea));
+            } else if (!showPop && state->backdropMode == 0) {
+                state->lastWorkspaceEventMs.store(steadyNowMs());
+                state->recapturePending.store(true);
             }
         }
         if (showPop) {
@@ -234,29 +237,15 @@ gboolean onAsyncCaptureComplete(gpointer data) {
         state->ui.setBackdropModeLabel(state->backdropMode, true);
     }
     for (auto& sw : state->surfaces) {
-        if (!sw.window) continue;
-        if (state->mode == RunMode::DesktopEnv) {
-            if (sw.role == lg::SurfaceRole::Widgets && !state->ui.showWidgets()) continue;
-            if (sw.role == lg::SurfaceRole::Popups && !state->ui.hasAnyPopupVisible()) continue;
+        if (!sw.window || !GTK_IS_WIDGET(sw.window) ||
+            !gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
+            continue;
         }
-        gtk_widget_set_visible(GTK_WIDGET(sw.window), TRUE);
         if (sw.glArea) gtk_gl_area_queue_render(sw.glArea);
     }
     state->lastRecaptureDoneMs = steadyNowMs();
     state->capturing = false;
     delete res;
-    return G_SOURCE_REMOVE;
-}
-
-gboolean onRecaptureAfterHide(gpointer data) {
-    auto* state = static_cast<AppState*>(data);
-    if (state->captureThread.joinable()) state->captureThread.join();
-    state->captureThread = std::thread([state]() {
-        auto* res = new AsyncCaptureResult();
-        res->state = state;
-        res->ok = lg::captureLiveDesktop(res->frame, res->err);
-        g_idle_add(onAsyncCaptureComplete, res);
-    });
     return G_SOURCE_REMOVE;
 }
 
@@ -301,8 +290,11 @@ void startNiriWorkspaceWatcher(AppState* state) {
                 std::string line = buf.substr(0, nl);
                 buf.erase(0, nl + 1);
                 if (line.find("\"WorkspaceActivated\"") != std::string::npos ||
+                    line.find("\"WorkspacesChanged\"") != std::string::npos ||
                     line.find("\"WindowClosed\"") != std::string::npos ||
                     line.find("\"WindowOpenedOrChanged\"") != std::string::npos ||
+                    line.find("\"WindowFocusChanged\"") != std::string::npos ||
+                    line.find("\"WindowLayoutsChanged\"") != std::string::npos ||
                     line.find("\"OverviewOpenedOrClosed\"") != std::string::npos) {
                     state->lastWorkspaceEventMs.store(steadyNowMs());
                     state->recapturePending.store(true);
@@ -324,10 +316,13 @@ void triggerRecapture(AppState* state) {
         return;
     }
     state->capturing = true;
-    for (auto& sw : state->surfaces) {
-        if (sw.window) gtk_widget_set_visible(GTK_WIDGET(sw.window), FALSE);
-    }
-    g_timeout_add(220, onRecaptureAfterHide, state);
+    if (state->captureThread.joinable()) state->captureThread.join();
+    state->captureThread = std::thread([state]() {
+        auto* res = new AsyncCaptureResult();
+        res->state = state;
+        res->ok = lg::captureLiveDesktop(res->frame, res->err);
+        g_idle_add(onAsyncCaptureComplete, res);
+    });
 }
 
 void onRealize(GtkGLArea* area, gpointer userData) {
@@ -448,10 +443,11 @@ gboolean onTickTimeout(gpointer userData) {
     if (state->mode == RunMode::DesktopEnv &&
         state->backdropMode == 0 &&
         !state->capturing &&
+        !state->ui.hasAnyPopupVisible() &&
         state->recapturePending.load()) {
         int64_t nowMs = steadyNowMs();
-        if ((nowMs - state->lastWorkspaceEventMs.load()) >= 250 &&
-            (nowMs - state->lastRecaptureDoneMs) >= 1200) {
+        if ((nowMs - state->lastWorkspaceEventMs.load()) >= 300 &&
+            (nowMs - state->lastRecaptureDoneMs) >= 600) {
             state->recapturePending.store(false);
             triggerRecapture(state);
         }
@@ -483,8 +479,8 @@ gboolean onTickTimeout(gpointer userData) {
     }
     if (actions.requestToggleBackdropMode) {
         state->backdropMode = (state->backdropMode + 1) % 3;
-        if (state->backdropMode == 0 && !state->hasBackdropFrame) {
-            refreshDesktopBackdrop(state);
+        if (state->backdropMode == 0) {
+            triggerRecapture(state);
         }
         state->ui.setBackdropModeLabel(state->backdropMode, state->hasBackdropFrame);
         saveCurrentConfig(state);
@@ -495,13 +491,18 @@ gboolean onTickTimeout(gpointer userData) {
 
     bool proceduralAnimated = (state->backdropMode != 0) ||
                               (state->mode != RunMode::DesktopEnv && !state->hasBackdropFrame);
-    if (proceduralAnimated || state->ui.clickActive() || state->ui.isDragging()) {
+    if (proceduralAnimated) {
         queueAllVisibleSurfaces(state);
-    } else if (uiChanged) {
+    } else if (uiChanged || state->ui.clickActive()) {
         for (auto& sw : state->surfaces) {
-            if (sw.window && sw.glArea && GTK_IS_WIDGET(sw.window) &&
-                gtk_widget_get_visible(GTK_WIDGET(sw.window)) &&
-                state->ui.isSurfaceDirty(sw.role)) {
+            if (!sw.window || !sw.glArea || !GTK_IS_WIDGET(sw.window) ||
+                !gtk_widget_get_visible(GTK_WIDGET(sw.window))) {
+                continue;
+            }
+            bool dirty = uiChanged && state->ui.isSurfaceDirty(sw.role);
+            bool clickTarget = state->ui.clickActive() &&
+                               (sw.role == lg::SurfaceRole::All || sw.role == state->ui.clickSurface());
+            if (dirty || clickTarget) {
                 gtk_gl_area_queue_render(sw.glArea);
             }
         }
