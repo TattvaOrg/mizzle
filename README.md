@@ -1,8 +1,11 @@
 # mizzle
 
-Wayland-native **macOS Tahoe Liquid Glass Desktop Environment UI** (`gtk4`, `gtk4-layer-shell-0`, OpenGL/GLES3, Dual-Kawase blur, and Cairo/Pango vector rendering).
+>[!NOTE]
+>Focus is now moved from mizzle to [dew](https://github.com/TattvaOrg/dew), and this repo is now an issue and done only. If someone wants to fix something and wants to contribute or . . . . open up an issue for it, work will start again on that thing.
 
-Mizzle runs as a non-blocking desktop UI layer alongside your existing Wayland compositor (such as `niri`, `hyprland`, or `sway`) using independent layer-shell surfaces—without acting as a window manager or blocking your windows.
+- Wayland-native **macOS Tahoe Liquid Glass Desktop Environment UI** (`gtk4`, `gtk4-layer-shell-0`, OpenGL/GLES3, Dual-Kawase blur, and Cairo/Pango vector rendering).
+
+- Mizzle runs as a non-blocking desktop UI layer alongside your existing Wayland compositor (such as `niri`, `hyprland`, or `sway`) using independent layer-shell surfaces—without acting as a window manager or blocking your windows.
 
 >[!IMPORTANT]
 > Once the rendering method changes, that all blinks during using time will be fixed.
